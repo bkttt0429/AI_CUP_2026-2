@@ -21,17 +21,17 @@ STATUS_JSON = "docs/final_status.json"  # 成績與最終檔資訊的唯一來�
 DOC_SUFFIXES = (".md", ".rst", ".txt", ".docx", ".pdf")  # 視為文件的副檔名
 ALLOWED_DOCS = [  # 允許存在的文件（萬用字元，* 可跨目錄）
     "README.md", "AGENTS.md", "CLAUDE.md",  # 根目錄的說明
-    "docs/TASK.md", "docs/PID_FINAL_NUMBERS.md", "docs/BRANCHES.md",  # 現行文件
+    "docs/PID_FINAL_NUMBERS.md",  # 現行文件
     "docs/work/*.md",  # 工作檔
     "tools/*_baseline.txt",  # 檢查工具的基準檔（由 check_code_rules.py --write-baseline 產生）
-    "docs/records/*", "experiments/*", "results/*",  # 封存區與結果內的紀錄
+    "experiments/*", "results/*",  # 封存區與結果內的紀錄
 ]  # 結束允許清單
 LINK_CHECKED = [  # 要檢查內部連結的現行文件（萬用字元）
-    "README.md", "AGENTS.md", "docs/TASK.md", "docs/PID_FINAL_NUMBERS.md", "docs/BRANCHES.md",  # 根目錄與 docs/ 的現行文件
+    "README.md", "AGENTS.md", "docs/PID_FINAL_NUMBERS.md",  # 根目錄與 docs/ 的現行文件
     "docs/work/*.md", "experiments/README.md",  # 工作檔與封存區入口說明
 ]  # 結束連結檢查清單
 TABLE_FILES = ["README.md"]  # 含成績表格標記區塊的文件
-ARCHIVE_PREFIXES = ("experiments/", "docs/records/", "results/archive/")  # 封存區（內容以 tools/archive.sha256 鎖定）
+ARCHIVE_PREFIXES = ("experiments/", "results/archive/")  # 封存區（內容以 tools/archive.sha256 鎖定）
 WORK_GLOB = "docs/work/*.md"  # 工作檔的位置
 WORK_NAME = re.compile(r"^docs/work/\d{4}-\d{2}-\d{2}-[^/]+\.md$")  # 工作檔檔名格式
 WORK_STATES = ("進行中", "等待中", "已完成", "已取消")  # 工作檔允許的狀態
