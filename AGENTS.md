@@ -20,7 +20,7 @@
 - 不順手修改無關的程式碼、註解或排版。
 - 自己的修改造成沒人使用的程式，要一併刪除。
 - 比賽已結束：會改變最終提交檔、融合文件、權重清單或報告數字的修改，一律先問使用者。
-- `scripts/` 與 `src/` 是重建最終提交檔的程式，維持比賽時的行為；`experiments/`、`docs/records/`、`results/archive/` 是封存，不再修改。
+- `scripts/` 與 `src/` 是重建最終提交檔的程式，維持比賽時的行為；`experiments/`、`results/archive/` 是封存，不再修改。
 - 檔名是引用鍵：方法紀錄（節號 2.x）與 `docs/PID_FINAL_NUMBERS.md` 以檔名引用程式、啟動腳本與融合文件，不要改名。
 
 ## 4. 以可驗證的目標推進
@@ -81,7 +81,7 @@ bash tools/run_checks.sh --all
 3. **工作檔要即時更新。** 每完成一個階段、工作中斷或狀況改變，就立刻更新並推上 GitHub，讓隊友隨時可以接手。為了即時，**只有 `docs/work/` 的工作檔**可以直接 push 到 `main`。
 4. **固定文件只能走 pull request。** `README.md`、`AGENTS.md`、`docs/` 底下的固定文件，都不可以為了回報進度而修改。
 5. **不要新增其他文件。** 允許的文件清單在 `tools/doc_rules.py`。工具自動產生的 `PLAN.md` 等檔案，內容請寫進工作檔。
-6. **封存的紀錄保持原樣。** `docs/records/`、`experiments/` 和 `results/archive/` 是當時的紀錄，裡面的舊路徑不改；新舊路徑對照見 `docs/layout_migration.tsv`。`results/final/move_20261121/` 的清單記的是本地備份的路徑，也不改寫。
+6. **封存的紀錄保持原樣。** `experiments/` 和 `results/archive/` 是當時的紀錄，裡面的舊路徑不改。比賽期間的文字紀錄（`docs/TASK.md`、`docs/records/`）與新舊路徑對照（`docs/layout_migration.tsv`）已自 `main` 移除，保存在 tag `report-20261128c`。`results/final/move_20261121/` 的清單記的是本地備份的路徑，也不改寫。
 
 `tools/check_code_rules.py` 和 GitHub Actions 會檢查文件位置、工作檔欄位、現行文件的內部連結和成績表格；直接推到 `main` 的 commit 如果改了工作檔以外的內容，GitHub Actions 也會失敗（引入這套規則的那次推送除外）。`main` 沒有分支保護，所以失敗只會顯示紅叉，不會真的擋下來。
 
@@ -95,14 +95,14 @@ bash tools/run_checks.sh --all
   - `scripts/nano4/`：最終網路家族的訓練與向量輸出啟動腳本。
   - `tests/`：pytest 測試；部分測試以 `experiments/` 的封存程式為對象。
   - `tools/`：檢查工具與其基準檔。
-  - `docs/`：現行文件（`TASK.md`、`PID_FINAL_NUMBERS.md`、`BRANCHES.md`）；`docs/records/` 是封存紀錄（方法紀錄、計畫、備忘）；`docs/work/` 是工作檔。
+  - `docs/`：最終流程需要的現行文件（`PID_FINAL_NUMBERS.md`、成績來源 `final_status.json`）；`docs/work/` 是工作檔。比賽期間的紀錄（任務說明、方法紀錄、計畫、備忘）保存在 tag `report-20261128c` 的 `docs/TASK.md` 與 `docs/records/`。
   - `experiments/`：封存的實驗程式與啟動腳本，維持原目錄深度；要執行時以兩個儲存庫的 tag `pre-restructure-20261127` 的目錄結構為準。
   - `results/`：最終融合文件、最終提交檔的檢查報告、`results/embed/`、`results/final/`（不在儲存庫內的權重清單與資料閘門紀錄）；`results/archive/` 是封存的實驗結果。
   - 執行期資料夾（不進版控）：`data/`、`upload/`。
 - 資料：官方測試與候選檔置於 `data/`，不進版控；外部資料（Fox Go Dataset，GPL-3.0）要在 README 的外部資源與報告註明來源、版本與授權，帳號名稱只以加鹽雜湊使用，不做去匿名化。競賽資料僅供本競賽使用，不得用於識別真實使用者。
 - 不進版控：`data/`、`upload/`、`*.npz`、`*.pt`、`results/**/*.csv` 與提交檔。GitHub 部署金鑰與權杖不寫進程式或對話紀錄。
 - 分支：`main` 是唯一的長期分支。修改在短期分支開 pull request，`check` 通過後用一般合併（不要 squash），規則檢查才認得出這是 PR，合併後刪除分支。不改寫歷史：不 force push、不 rebase 已推送的提交。
-- 檔案結構、流程與各模組的輸入、輸出寫在 `README.md`，開始工作前要先讀。`README.md` 第 5 節與 `docs/PID_FINAL_NUMBERS.md` 第 10 節的節號被官方報告引用，不要變動。結構有變動時，同步更新 `README.md`、`docs/layout_migration.tsv`，以及官方報告第柒節列出的路徑（報告在儲存庫外產生，改完要重建）。
+- 檔案結構、流程與各模組的輸入、輸出寫在 `README.md`，開始工作前要先讀。`README.md` 第 5 節與 `docs/PID_FINAL_NUMBERS.md` 第 10 節的節號被官方報告引用，不要變動。結構有變動時，同步更新 `README.md`，以及官方報告第柒節列出的路徑（報告在儲存庫外產生，改完要重建）。
 
 ## 10. 兩個儲存庫的關係
 

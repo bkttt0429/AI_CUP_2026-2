@@ -3,7 +3,7 @@
 AI CUP 2026 秋季賽「圍棋棋力與風格預測競賽—競賽一：從圍棋棋譜集辨識玩家」，TEAM_11820 的程式與紀錄。
 
 - 任務：每題給同一位未知玩家的數局棋譜，自對應候選庫中辨識該玩家，輸出信心最高的前 5 名。
-- `main` 即最終提交所用的程式（原分支 `nano4/pid-b3-assign`；2026-11-27 起儲存庫整併為單一分支，紀錄見 [docs/BRANCHES.md](docs/BRANCHES.md)）。
+- `main` 即最終提交所用的程式（原分支 `nano4/pid-b3-assign`；2026-11-27 起儲存庫整併為單一分支，紀錄見 tag `report-20261128c` 的 [docs/BRANCHES.md](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/BRANCHES.md)）。
 - 專案規則（AI 工具與成員都要遵守）見 [AGENTS.md](AGENTS.md)。
 
 <!-- final-status:begin -->
@@ -31,25 +31,19 @@ AI_CUP_2026-2/
 │   └── archive/       封存的實驗結果
 ├── tests/             pytest 測試
 ├── tools/             規則檢查：run_checks.sh、check_code_rules.py、doc_rules.py
-├── docs/              現行文件（任務、結案數字、分支紀錄、成績來源 final_status.json、新舊路徑對照）
-│   ├── records/       封存紀錄：方法紀錄、計畫、備忘
-│   └── work/          工作檔（YYYY-MM-DD-主題.md）
+├── docs/              現行文件（結案數字、成績來源 final_status.json）
 └── experiments/       封存的實驗程式與啟動腳本（以 tag pre-restructure-20261127 的目錄結構執行）
 ```
 
-執行期資料夾不進版控：`data/`、`upload/`。2026-11-27 整理前的結構保存在 tag `pre-restructure-20261127`，每個檔案的新舊路徑見 [docs/layout_migration.tsv](docs/layout_migration.tsv)。
+執行期資料夾不進版控：`data/`、`upload/`。2026-11-27 整理前的結構保存在 tag `pre-restructure-20261127`。
 
 ### 1.2 文件
 
 | 文件 | 內容 |
 | --- | --- |
-| [docs/TASK.md](docs/TASK.md) | 任務、資料與評分規則 |
 | [docs/PID_FINAL_NUMBERS.md](docs/PID_FINAL_NUMBERS.md) | 結案數字總表：最終流程、136 個網路的組成、各步驟的增益、未採用的項目、重現指令 |
-| [docs/records/METHOD_NOTES.md](docs/records/METHOD_NOTES.md) | 方法紀錄：每一項實驗於取得結果前登記的規則與其結果（節號 2.x） |
-| [docs/records/ARCHITECTURE.md](docs/records/ARCHITECTURE.md) | 問題分析與驗證協議（開案時） |
-| [docs/records/NANO4.md](docs/records/NANO4.md) | 叢集上的操作步驟與早期流程的完整指令 |
 
-`docs/records/` 是封存紀錄，內文的程式路徑是 2026-11-27 整理前的位置（例如 `scripts/pid_v2_sim2.py` 現在是 `experiments/pid_v2_sim2.py`）；新舊路徑對照見 [docs/layout_migration.tsv](docs/layout_migration.tsv)，AI_CUP_2026-1 的路徑對照見該儲存庫的 `docs/layout_migration.tsv`。
+比賽期間的紀錄已自 `main` 移除，保存在 tag `report-20261128c`：任務、資料與評分規則（[docs/TASK.md](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/TASK.md)），以及 [docs/records/](https://github.com/bkttt0429/AI_CUP_2026-2/tree/report-20261128c/docs/records) 的方法紀錄（[METHOD_NOTES.md](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/records/METHOD_NOTES.md)，每一項實驗於取得結果前登記的規則與其結果，節號 2.x）、問題分析與驗證協議（開案時的 `ARCHITECTURE.md`）、叢集上的操作步驟與早期流程的完整指令（`NANO4.md`）、計畫與備忘。本儲存庫的文件與程式註解提到的 `docs/TASK.md`、`docs/records/` 與 METHOD_NOTES 的節號，都指該 tag 裡的檔案。這些紀錄內文的程式路徑是 2026-11-27 整理前的位置（例如 `scripts/pid_v2_sim2.py` 現在是 `experiments/pid_v2_sim2.py`）；新舊路徑對照見同一 tag 的 [docs/layout_migration.tsv](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/layout_migration.tsv)，AI_CUP_2026-1 的路徑對照見該儲存庫同名 tag 的 `docs/layout_migration.tsv`。
 
 ## 2. 環境
 
