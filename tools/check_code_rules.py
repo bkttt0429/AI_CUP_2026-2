@@ -15,7 +15,7 @@
 2. 重複函式：上述範圍內，本體相同（忽略名稱與 docstring）且至少 3 個敘述的函式；
    tools/duplicates_baseline.txt 列出的既有重複不算失敗。
 3. 封存區：tools/doc_rules.py 的 ARCHIVE_PREFIXES 底下的檔案須與 tools/archive.sha256 完全一致（封存後不再修改）。
-4. 文件規則：交給 tools/doc_rules.py（允許的文件、工作檔欄位、內部連結、數字表格）。
+4. 文件規則：交給 tools/doc_rules.py（允許的文件、內部連結、數字表格）。
 """
 import ast  # 解析 Python 語法樹，找 docstring 與函式本體
 import hashlib  # 計算封存檔案與函式本體的雜湊
@@ -257,8 +257,8 @@ def git_out(*args):  # 執行 git 並回傳標準輸出
     return done.stdout.decode("utf-8").strip()  # 解碼並去掉空白
 
 
-def check_push(before, after):  # 檢查一次 push 到 main 的內容（AGENTS.md 第 8 節第 3、4 點）
-    """直接 push 到 main 只能改 docs/work/ 的工作檔；PR 的一般合併與引入本規則的那次 push 不受限。"""
+def check_push(before, after):  # 檢查一次 push 到 main 的內容（AGENTS.md 第 8 節第 2 點）
+    """所有變更都要走 pull request；直接 push 到 main 的檔案一律回報，PR 的一般合併與引入本規則的那次 push 不受限。"""
     if set(before) == {"0"}:  # 新建分支時沒有比較基準
         return []  # 不檢查
     if not git_out("ls-tree", "--name-only", before, "tools/check_code_rules.py"):  # push 之前還沒有本規則
@@ -268,7 +268,7 @@ def check_push(before, after):  # 檢查一次 push 到 main 的內容（AGENTS.
     if len(parents) > 2 and subject.startswith("Merge pull request"):  # PR 的一般合併
         return []  # 走 PR 的變更不受限
     changed = [p for p in git_out("diff", "-z", "--name-only", before, after).split("\0") if p]  # 這次 push 改到的檔案（-z：中文檔名照原樣輸出，不加引號跳脫）
-    return [f"{p}: 直接 push 到 main 只能修改 docs/work/ 的工作檔，其他變更請走 pull request" for p in changed if not p.startswith("docs/work/")]  # 回報工作檔以外的變更
+    return [f"{p}: 不可直接 push 到 main，請走 pull request" for p in changed]  # 直接 push 的每個檔案都回報
 
 
 def main(argv):  # 命令列進入點

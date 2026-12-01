@@ -44,7 +44,7 @@ jobs:
         env:
           PYTHON: ${{ env.pythonLocation }}/bin/python
         run: bash tools/run_checks.sh --all
-      # 直接 push 到 main 只能修改 docs/work/ 的工作檔；其他變更要走 pull request
+      # 不可直接 push 到 main；所有變更都要走 pull request（PR 的一般合併除外）
       - name: push 到 main 的範圍
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: AI_CUP_2026-2

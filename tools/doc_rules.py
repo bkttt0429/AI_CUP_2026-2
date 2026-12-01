@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""文件規則（AGENTS.md 第 8 節）：允許的文件清單、工作檔欄位、內部連結、由單一來源產生的成績表格。
+"""文件規則（AGENTS.md 第 8 節）：允許的文件清單、內部連結、由單一來源產生的成績表格。
 
 用法：
     python -I tools/doc_rules.py --update   依 docs/final_status.json 重寫文件中標記區塊內的成績表格
@@ -10,7 +10,7 @@ TABLE_FILES 是含成績表格標記區塊的文件。歷史紀錄（封存的�
 """
 import fnmatch  # 以萬用字元比對允許清單
 import json  # 讀取單一來源的成績檔
-import re  # 解析連結、工作檔欄位與標記區塊
+import re  # 解析連結與標記區塊
 import subprocess  # 呼叫 git 取得受版控的檔案清單
 import sys  # 讀取命令列參數與設定結束碼
 import urllib.parse  # 還原連結中的百分比編碼
@@ -22,19 +22,15 @@ DOC_SUFFIXES = (".md", ".rst", ".txt", ".docx", ".pdf")  # 視為文件的副檔
 ALLOWED_DOCS = [  # 允許存在的文件（萬用字元，* 可跨目錄）
     "README.md", "AGENTS.md", "CLAUDE.md",  # 根目錄的說明
     "docs/PID_FINAL_NUMBERS.md",  # 現行文件
-    "docs/work/*.md",  # 工作檔
     "tools/*_baseline.txt",  # 檢查工具的基準檔（由 check_code_rules.py --write-baseline 產生）
     "experiments/*", "results/*",  # 封存區與結果內的紀錄
 ]  # 結束允許清單
 LINK_CHECKED = [  # 要檢查內部連結的現行文件（萬用字元）
     "README.md", "AGENTS.md", "docs/PID_FINAL_NUMBERS.md",  # 根目錄與 docs/ 的現行文件
-    "docs/work/*.md", "experiments/README.md",  # 工作檔與封存區入口說明
+    "experiments/README.md",  # 封存區入口說明
 ]  # 結束連結檢查清單
 TABLE_FILES = ["README.md"]  # 含成績表格標記區塊的文件
 ARCHIVE_PREFIXES = ("experiments/", "results/archive/")  # 封存區（內容以 tools/archive.sha256 鎖定）
-WORK_GLOB = "docs/work/*.md"  # 工作檔的位置
-WORK_NAME = re.compile(r"^docs/work/\d{4}-\d{2}-\d{2}-[^/]+\.md$")  # 工作檔檔名格式
-WORK_STATES = ("進行中", "等待中", "已完成", "已取消")  # 工作檔允許的狀態
 BEGIN, END = "<!-- final-status:begin -->", "<!-- final-status:end -->"  # 成績表格標記區塊的開頭與結尾
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")  # Markdown 連結的目標
 
@@ -84,24 +80,6 @@ def update():  # 重寫所有表格區塊
     return changed  # 回傳更新數
 
 
-def check_work_file(path):  # 檢查一個工作檔的檔名與三個欄位
-    """回傳違規訊息列表。"""
-    problems = []  # 收集違規
-    if not WORK_NAME.match(path):  # 檔名不是 YYYY-MM-DD-主題.md
-        problems.append(f"{path}: 工作檔檔名要是 docs/work/YYYY-MM-DD-主題.md")  # 回報檔名
-    head = "\n".join((ROOT / path).read_text("utf-8").splitlines()[:12])  # 只看開頭幾行
-    owner = re.search(r"^- \*\*負責人：\*\* *(\S.*)$", head, re.M)  # 負責人欄位
-    state = re.search(r"^- \*\*狀態：\*\* *(\S+)", head, re.M)  # 狀態欄位
-    stamp = re.search(r"^- \*\*最後更新：\*\* *(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\s*$", head, re.M)  # 最後更新欄位
-    if not owner:  # 缺負責人
-        problems.append(f"{path}: 缺少「負責人」欄位")  # 回報
-    if not state or state.group(1) not in WORK_STATES:  # 缺狀態或狀態不在允許值內
-        problems.append(f"{path}: 「狀態」要是 {'／'.join(WORK_STATES)} 之一")  # 回報
-    if not stamp:  # 缺最後更新或格式不對
-        problems.append(f"{path}: 「最後更新」要是 YYYY-MM-DD HH:MM")  # 回報
-    return problems  # 回傳違規
-
-
 def check_links(path, tracked, dirs):  # 檢查一個現行文件的內部連結
     """回傳指向不存在檔案或目錄的相對連結。"""
     problems = []  # 收集違規
@@ -132,9 +110,6 @@ def check(paths=None):  # 執行全部文件規則
     for p in paths:  # 檢查允許清單
         if p.endswith(DOC_SUFFIXES) and not matches(p, ALLOWED_DOCS):  # 文件不在允許清單內
             problems.append(f"{p}: 不在允許的文件清單內（tools/doc_rules.py 的 ALLOWED_DOCS）")  # 回報
-    for p in paths:  # 檢查工作檔
-        if fnmatch.fnmatchcase(p, WORK_GLOB):  # 位於 docs/work/
-            problems += check_work_file(p)  # 檢查欄位
     for p in paths:  # 檢查現行文件的連結
         if p.endswith(".md") and matches(p, LINK_CHECKED):  # 只檢查現行文件
             problems += check_links(p, tracked, dirs)  # 檢查內部連結
