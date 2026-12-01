@@ -25,15 +25,15 @@ PASS = (BOARD, BOARD)  # pass 在每種對稱下都保持這個座標
 N_POINTS = BOARD * BOARD + 1  # 361 個點加上 pass
 
 
-def _sym(k, x, y):  # 第 k 種對稱下的座標
+def _sym(sym_index, x, y):  # 第 sym_index 種對稱下的座標
     n = BOARD - 1  # 最大的座標值
     if x == BOARD:  # pass：不做轉換
         return x, y  # 原樣回傳
-    if k & 1:  # 第 0 位元：鏡射 x
+    if sym_index & 1:  # 第 0 位元：鏡射 x
         x = n - x  # 鏡射 x
-    if k & 2:  # 第 1 位元：鏡射 y
+    if sym_index & 2:  # 第 1 位元：鏡射 y
         y = n - y  # 鏡射 y
-    if k & 4:  # 第 2 位元：交換 x 與 y
+    if sym_index & 4:  # 第 2 位元：交換 x 與 y
         x, y = y, x  # 交換兩軸
     return x, y  # 回傳新座標
 
@@ -111,9 +111,9 @@ class OpeningModel:  # 開局退避模型
         self.black_total = [{ctx: sum(c.values()) for ctx, c in t.items()} for t in self.black]  # 每位候選人黑棋前綴的總數
         return self  # 回傳自身以便串接
 
-    def _p_bg(self, bctx, mv):  # 背景機率
+    def _p_bg(self, bctx, move):  # 背景機率
         c = self.bg.get(bctx)  # 該上下文的背景計數
-        return ((c[mv] if c else 0) + self.beta / N_POINTS) / (self.bg_total.get(bctx, 0) + self.beta)  # 向均勻分布平滑
+        return ((c[move] if c else 0) + self.beta / N_POINTS) / (self.bg_total.get(bctx, 0) + self.beta)  # 向均勻分布平滑
 
     def log_scores(self, games):  # 查詢棋局對每位候選人的對數分數
         """Sum over the games' Black opening moves of log p_c(move | contexts), per candidate: [n_players]."""

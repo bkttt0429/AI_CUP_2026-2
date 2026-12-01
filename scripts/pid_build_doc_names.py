@@ -15,10 +15,10 @@ import re  # 檢查家族名稱的格式
 import sys  # 讀取命令列參數，錯誤時結束程式
 from pathlib import Path  # 以路徑物件處理檔案位置
 
-R, SN = Path("/home/u2507115/BK_AICUP_2026-2"), Path("/work/u2507115/pid_v2/seqnet")  # 叢集上的儲存庫根目錄與序列網路檢查點資料夾
+REPO_ROOT, SN = Path("/home/u2507115/BK_AICUP_2026-2"), Path("/work/u2507115/pid_v2/seqnet")  # 叢集上的儲存庫根目錄與序列網路檢查點資料夾
 name, spec, new = sys.argv[1], sys.argv[2].split("+"), set(sys.argv[3:])  # 文件名稱、組成（以 + 分開的 家族[*比重]）、新家族
-ref = json.loads((R / "results/pid_fusion_v2ge.json").read_text())  # 參考融合文件 v2ge：權重等其餘欄位沿用它
-F = lambda tag: [str(R / f"data/seq_ft/official_{pool}_net-1{tag}_t50.npz") for pool in ("pub2", "priv2")]  # noqa: E731  一個網路在 pub2、priv2 兩個新增池微調 50 步後的向量檔路徑
+ref = json.loads((REPO_ROOT / "results/pid_fusion_v2ge.json").read_text())  # 參考融合文件 v2ge：權重等其餘欄位沿用它
+F = lambda tag: [str(REPO_ROOT / f"data/seq_ft/official_{pool}_net-1{tag}_t50.npz") for pool in ("pub2", "priv2")]  # noqa: E731  一個網路在 pub2、priv2 兩個新增池微調 50 步後的向量檔路徑
 groups = {}  # 家族 → 各成員的向量檔
 for g in {x.split("*")[0] for x in spec}:  # 逐一處理組成中的家族（去掉比重）
     if not re.fullmatch(r"o\d\w*", g):  # 只接受自己官方網路的家族名稱（o 加數字開頭）
@@ -34,5 +34,5 @@ doc = {**ref, "seq_official": files, "arm": "ft50", "composition": spec,  # 以 
        "seq_model": f"composition {'+'.join(spec)} ({len(files)} networks), each after 50 steps of the pool fine-tune; mean of the row-standardised matrices; weights of v2ge",  # 記錄組成、網路數與做法
        "note": "pseudo-pool / old-pool reading only (scripts/pid_build_doc_names.py): the real-pool vector files of "  # 註明只供擬題池／舊題池讀數
                + (" ".join(sorted(new & set(groups))) or "-") + " may not exist"}  # 列出可能缺真題池向量的新家族
-(R / f"results/pid_fusion_{name}.json").write_text(json.dumps(doc, indent=1) + "\n")  # 寫出融合文件
+(REPO_ROOT / f"results/pid_fusion_{name}.json").write_text(json.dumps(doc, indent=1) + "\n")  # 寫出融合文件
 print(name, spec, "networks", len(files), "| members:", " ".join(f"{g}={len(v)}" for g, v in sorted(groups.items())))  # 回報網路總數與各家族的成員數

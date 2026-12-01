@@ -100,24 +100,24 @@ def check_python(path, text):  # 檢查一個 Python 檔的中文註解規則
             if kind == tokenize.OP and tok.string == ";":  # 分號記號只會出現在敘述之間或敘述之後（字串與註解裡的分號不是記號）
                 joined.add(srow)  # 記下這一行，稍後回報
     lines = text.splitlines()  # 逐行內容，用來檢查續行
-    for n in sorted(code_lines - doc_lines - exempt):  # 逐一檢查需要註解的程式行
-        note = comments.get(n)  # 取得同一行的註解
+    for line_no in sorted(code_lines - doc_lines - exempt):  # 逐一檢查需要註解的程式行
+        note = comments.get(line_no)  # 取得同一行的註解
         if note is None:  # 沒有行尾註解
-            problems.append(f"{path}:{n}: 缺少行尾中文註解")  # 回報缺註解
+            problems.append(f"{path}:{line_no}: 缺少行尾中文註解")  # 回報缺註解
         elif not CJK.search(note):  # 有註解但沒有中文
-            problems.append(f"{path}:{n}: 行尾註解要寫繁體中文")  # 回報註解不是中文
-    for n, note in comments.items():  # 檢查整行註解
-        if n in code_lines:  # 行尾註解已在上面檢查
+            problems.append(f"{path}:{line_no}: 行尾註解要寫繁體中文")  # 回報註解不是中文
+    for line_no, note in comments.items():  # 檢查整行註解
+        if line_no in code_lines:  # 行尾註解已在上面檢查
             continue  # 略過
-        if n == 1 and note.startswith("#!"):  # 第一行的 shebang
+        if line_no == 1 and note.startswith("#!"):  # 第一行的 shebang
             continue  # 豁免
-        if n <= 2 and re.match(r"#.*coding[:=]", note):  # 編碼宣告
+        if line_no <= 2 and re.match(r"#.*coding[:=]", note):  # 編碼宣告
             continue  # 豁免
         if not CJK.search(note):  # 整行註解沒有中文
-            problems.append(f"{path}:{n}: 整行註解要寫繁體中文")  # 回報
-    for n in sorted(code_lines - exempt):  # 檢查反斜線續行
-        if n <= len(lines) and lines[n - 1].rstrip().endswith("\\") and n not in doc_lines:  # 行末是反斜線
-            problems.append(f"{path}:{n}: 不可用反斜線續行，請改用括號")  # 回報續行
+            problems.append(f"{path}:{line_no}: 整行註解要寫繁體中文")  # 回報
+    for line_no in sorted(code_lines - exempt):  # 檢查反斜線續行
+        if line_no <= len(lines) and lines[line_no - 1].rstrip().endswith("\\") and line_no not in doc_lines:  # 行末是反斜線
+            problems.append(f"{path}:{line_no}: 不可用反斜線續行，請改用括號")  # 回報續行
     problems += [f"{path}:{n}: 一行只能寫一個敘述，不可用分號串接" for n in sorted(joined)]  # 每個敘述各佔一行，才有自己的註解
     return problems  # 回傳全部違規
 
@@ -125,27 +125,27 @@ def check_python(path, text):  # 檢查一個 Python 檔的中文註解規則
 def shell_comment_start(line, quote=""):  # 找出 shell 單行中註解開始的位置
     """回傳（註解 # 的索引或 -1, 行尾仍未關閉的引號）。quote 是上一行結束時仍未關閉的引號；
     會略過引號內、$# 與 ${# 的 #。"""
-    i = 0  # 掃描位置
-    while i < len(line):  # 逐字掃描
-        ch = line[i]  # 目前字元
+    scan_index = 0  # 掃描位置
+    while scan_index < len(line):  # 逐字掃描
+        ch = line[scan_index]  # 目前字元
         if ch == "\\" and quote != "'":  # 反斜線跳脫下一個字元（單引號內除外）
-            i += 2  # 跳過被跳脫的字元
+            scan_index += 2  # 跳過被跳脫的字元
             continue  # 繼續掃描
         if quote:  # 在引號內
             if ch == quote:  # 遇到對應的結束引號
                 quote = ""  # 離開引號
         elif ch in "'\"":  # 遇到開始引號
             quote = ch  # 進入引號
-        elif ch == "#" and (i == 0 or line[i - 1] in " \t;|&(") and line[max(0, i - 1):i + 1] not in ("$#", "{#"):  # 位於字首的 #
-            return i, quote  # 這是註解的開頭
-        i += 1  # 前進一個字元
+        elif ch == "#" and (scan_index == 0 or line[scan_index - 1] in " \t;|&(") and line[max(0, scan_index - 1):scan_index + 1] not in ("$#", "{#"):  # 位於字首的 #
+            return scan_index, quote  # 這是註解的開頭
+        scan_index += 1  # 前進一個字元
     return -1, quote  # 整行沒有註解
 
 
 def check_shell(path, text):  # 檢查一個 shell 檔的中文註解規則
     """回傳違規訊息列表。heredoc 內容、跨行引號字串的內部行與 #SBATCH 指令行豁免。"""
     problems, heredoc_end, quote = [], None, ""  # 違規訊息、所在 heredoc 的結束標記、跨行未關閉的引號
-    for n, raw in enumerate(text.splitlines(), 1):  # 逐行檢查
+    for line_no, raw in enumerate(text.splitlines(), 1):  # 逐行檢查
         line = raw.rstrip()  # 去掉行尾空白
         if heredoc_end is not None:  # 正在 heredoc 內容中
             if line.strip() == heredoc_end:  # 遇到結束標記（這一行本身不能加註解）
@@ -158,21 +158,21 @@ def check_shell(path, text):  # 檢查一個 shell 檔的中文註解規則
         stripped = line.strip()  # 去掉前後空白後的內容
         if not stripped:  # 空行
             continue  # 豁免
-        if n == 1 and stripped.startswith("#!"):  # 第一行的 shebang
+        if line_no == 1 and stripped.startswith("#!"):  # 第一行的 shebang
             continue  # 豁免
         if stripped.startswith("#SBATCH"):  # Slurm 指令行
             continue  # 豁免
         if stripped.startswith("#") and not start_quote:  # 整行註解
             if not CJK.search(stripped):  # 沒有中文
-                problems.append(f"{path}:{n}: 整行註解要寫繁體中文")  # 回報
+                problems.append(f"{path}:{line_no}: 整行註解要寫繁體中文")  # 回報
             continue  # 整行註解檢查完畢
         if pos < 0:  # 程式行沒有註解
-            problems.append(f"{path}:{n}: 缺少行尾中文註解")  # 回報缺註解
+            problems.append(f"{path}:{line_no}: 缺少行尾中文註解")  # 回報缺註解
         elif not CJK.search(line[pos:]):  # 註解沒有中文
-            problems.append(f"{path}:{n}: 行尾註解要寫繁體中文")  # 回報
+            problems.append(f"{path}:{line_no}: 行尾註解要寫繁體中文")  # 回報
         code = line[:pos] if pos >= 0 else line  # 去掉註解後的程式部分
         if code.rstrip().endswith("\\"):  # 反斜線續行
-            problems.append(f"{path}:{n}: 不可用反斜線續行，請改用陣列或括號")  # 回報
+            problems.append(f"{path}:{line_no}: 不可用反斜線續行，請改用陣列或括號")  # 回報
         match = HEREDOC.search(code)  # 這一行是否開始 heredoc
         if match:  # 有 heredoc
             heredoc_end = match.group(2)  # 記下結束標記

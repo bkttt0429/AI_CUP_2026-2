@@ -49,31 +49,31 @@ def predict_pool(cand_path, q_path, doc, emb, store, assign, workers, log=print,
     S = v2.components(cands, [q_use[i] for i in usable], moves, sgfs, doc["cfg"], store, emb, which=doc["components"], seq=seq)  # 融合文件列出的各成分分數矩陣
     fus = Fusion()  # 建立融合器
     fus.w = np.asarray(doc["weights"], dtype=float)  # 直接套用融合文件的權重（不重新擬合）
-    F = fus.scores([S[c] for c in doc["components"]])  # 融合後的 [題數, 候選人數] 分數
+    fused_scores = fus.scores([S[c] for c in doc["components"]])  # 融合後的 [題數, 候選人數] 分數
     players = sorted(cands)  # 候選人依 id 排序，與分數矩陣的欄一致
-    n = np.array([len(q_use[i]) for i in usable])  # 每題實際可用的局數
-    col = top1_collisions(F, n)  # Top-1 碰撞統計，供 auto 模式判斷與報告
+    n_games = np.array([len(q_use[i]) for i in usable])  # 每題實際可用的局數
+    col = top1_collisions(fused_scores, n_games)  # Top-1 碰撞統計，供 auto 模式判斷與報告
     applied = assign in ("on", "big") or (assign == "auto" and bool(col["one_to_one_likely_v2"])) or (assign == "soft" and doc.get("soft_lam") is not None)  # 這個題池是否套用配對
-    base = topk(F, pools.TOP_K)  # 不配對時的逐題前 5 名
+    base = topk(fused_scores, pools.TOP_K)  # 不配對時的逐題前 5 名
     if assign == "big":  # METHOD_NOTES 2.37：2 局以上的題目構成一個一對一集合；1 局題維持逐題處理
-        idx, rows_big = base.copy(), np.flatnonzero(n > 1)  # 從逐題結果出發，取出多局題的列
+        idx, rows_big = base.copy(), np.flatnonzero(n_games > 1)  # 從逐題結果出發，取出多局題的列
         if big_tau is not None:  # METHOD_NOTES 2.122：Sinkhorn 價格（搭配 --big-lam：Top-1 取其軟性配對，其後依扣除價格的順序）
-            idx[rows_big] = assign_sinkhorn(F[rows_big], big_tau, pools.TOP_K, lam=big_lam)  # 最終設定走這條（λ 2、τ 0.5）
+            idx[rows_big] = assign_sinkhorn(fused_scores[rows_big], big_tau, pools.TOP_K, lam=big_lam)  # 最終設定走這條（λ 2、τ 0.5）
         else:  # 沒有指定 τ 時
-            idx[rows_big] = assign_topk(F[rows_big], pools.TOP_K) if big_lam is None else assign_soft(F[rows_big], big_lam, pools.TOP_K)  # 硬性或軟性一對一配對
+            idx[rows_big] = assign_topk(fused_scores[rows_big], pools.TOP_K) if big_lam is None else assign_soft(fused_scores[rows_big], big_lam, pools.TOP_K)  # 硬性或軟性一對一配對
     else:  # 其他配對模式
-        idx = assign_soft(F, doc["soft_lam"], pools.TOP_K) if (applied and assign == "soft") else assign_topk(F, pools.TOP_K) if applied else base  # 全部題目一起配對，或維持逐題結果
+        idx = assign_soft(fused_scores, doc["soft_lam"], pools.TOP_K) if (applied and assign == "soft") else assign_topk(fused_scores, pools.TOP_K) if applied else base  # 全部題目一起配對，或維持逐題結果
     pri = None  # 1 局題先驗的報告（未啟用時為 None）
     if prior3 is not None:  # METHOD_NOTES 2.123（探針 S3）：1 局題的擁有者（幾乎）從不是 3 局題的擁有者
         if assign != "big" or lend is not None:  # 先驗只定義在 big 配對之後，且不與出借並用
             raise ValueError("--one-prior3 needs --assign big and excludes --lend-margin")  # 參數組合不合法
-        w3, temp = prior3  # 先驗機率 w 與溫度 T
-        rows3, rows_one = np.flatnonzero(n == 3), np.flatnonzero(n == 1)  # 3 局題與 1 局題的列
+        prior_prob, temp = prior3  # 先驗機率 w 與溫度 T
+        rows3, rows_one = np.flatnonzero(n_games == 3), np.flatnonzero(n_games == 1)  # 3 局題與 1 局題的列
         in3 = np.zeros(len(players), dtype=bool)  # 標記被配到 3 局題的候選人
         in3[idx[rows3, 0]] = True  # 3 局題被配到的候選人
-        lp = np.where(in3, np.log(w3 / in3.sum()), np.log((1.0 - w3) / (len(players) - in3.sum())))  # 每位候選人的對數先驗：3 局題的候選人共分 w
-        new = topk(F[rows_one] + temp * lp[None, :], pools.TOP_K)  # 1 局題加上 T 倍對數先驗後重排
-        pri = {"w": w3, "T": temp, "candidates_of_3_game_questions": int(in3.sum()), "one_game_top1_in_them_before": int(in3[idx[rows_one, 0]].sum()),  # 先驗報告：設定與套用前的落點
+        lp = np.where(in3, np.log(prior_prob / in3.sum()), np.log((1.0 - prior_prob) / (len(players) - in3.sum())))  # 每位候選人的對數先驗：3 局題的候選人共分 w
+        new = topk(fused_scores[rows_one] + temp * lp[None, :], pools.TOP_K)  # 1 局題加上 T 倍對數先驗後重排
+        pri = {"w": prior_prob, "T": temp, "candidates_of_3_game_questions": int(in3.sum()), "one_game_top1_in_them_before": int(in3[idx[rows_one, 0]].sum()),  # 先驗報告：設定與套用前的落點
                "one_game_top1_in_them_after": int(in3[new[:, 0]].sum()), "one_game_top1_changed": int((new[:, 0] != idx[rows_one, 0]).sum()),  # 套用後的落點與 Top-1 改變的題數
                "one_game_top5_changed": int((new != idx[rows_one]).any(axis=1).sum())}  # 前 5 名有變的題數
         idx[rows_one] = new  # 寫回 1 局題的新排序
@@ -81,8 +81,8 @@ def predict_pool(cand_path, q_path, doc, emb, store, assign, workers, log=print,
     if lend is not None:  # METHOD_NOTES 2.123：有把握配對的多局題把棋局借給其 Top-1 候選人；1 局題重新計分
         if assign != "big":  # 出借需要 big 配對的結果
             raise ValueError("--lend-margin needs --assign big")  # 參數組合不合法
-        rows_big, rows_one = np.flatnonzero(n > 1), np.flatnonzero(n == 1)  # 多局題與 1 局題的列
-        top2 = np.sort(F[rows_big], axis=1)[:, -2:]  # 多局題的第二高與最高分
+        rows_big, rows_one = np.flatnonzero(n_games > 1), np.flatnonzero(n_games == 1)  # 多局題與 1 局題的列
+        top2 = np.sort(fused_scores[rows_big], axis=1)[:, -2:]  # 多局題的第二高與最高分
         ok = (top2[:, 1] - top2[:, 0]) >= lend  # 領先幅度達門檻的多局題
         aug = {p: list(g) for p, g in cands.items()}  # 複製候選人的參考棋清單
         for r in rows_big[ok]:  # 逐一處理有把握的多局題
@@ -99,15 +99,15 @@ def predict_pool(cand_path, q_path, doc, emb, store, assign, workers, log=print,
             j += 1  # 前進到下一個可用題目
         else:  # 沒有可用棋局的題目
             rows.append((qid, players[:pools.TOP_K]))  # 退回依 id 排序的前五位候選人
-    top = np.sort(F, axis=1)  # 每題分數由小到大，用來算第一名的領先幅度
+    top = np.sort(fused_scores, axis=1)  # 每題分數由小到大，用來算第一名的領先幅度
     rep = {"candidates": str(cand_path), "questions": str(q_path), "n_candidates": len(players), "n_questions": len(qids), "left_out_games": bad,  # 報告：輸入檔、規模與排除的棋局
            "fallback_questions": [qids[i] for i in range(len(qids)) if i not in set(usable)], "games_by_colour": pd.Series(list(colour.values())).value_counts().to_dict(),  # 退回的題目與執色分布
            "assign": {"mode": assign, "applied": applied, "big_lam": big_lam, "big_tau": big_tau, "n_top1_changed": int((idx[:, 0] != base[:, 0]).sum()),  # 配對設定與 Top-1 改變的題數
-                      "top1_changed_by_n": {str(m): int((idx[:, 0] != base[:, 0])[n == m].sum()) for m in sorted(set(n.tolist()))}, "top1_collisions": col},  # 依局數的改變數與碰撞統計
-           "median_top1_margin": float(np.median(top[:, -1] - top[:, -2])), "margin_by_n": {str(m): float(np.median((top[:, -1] - top[:, -2])[n == m])) for m in sorted(set(n.tolist()))},  # 第一名領先幅度的中位數（整體與依局數）
+                      "top1_changed_by_n": {str(m): int((idx[:, 0] != base[:, 0])[n_games == m].sum()) for m in sorted(set(n_games.tolist()))}, "top1_collisions": col},  # 依局數的改變數與碰撞統計
+           "median_top1_margin": float(np.median(top[:, -1] - top[:, -2])), "margin_by_n": {str(m): float(np.median((top[:, -1] - top[:, -2])[n_games == m])) for m in sorted(set(n_games.tolist()))},  # 第一名領先幅度的中位數（整體與依局數）
            "distinct_top1": int(len(set(base[:, 0].tolist()))), "lend": lent, "prior3": pri}  # 配對前的不同 Top-1 數，以及出借與 1 局題先驗的報告
     if pri is not None:  # 有套用 1 局題先驗時
-        log(f"  prior on the 1-game questions (w {w3:g}, T {temp:g}): {pri['candidates_of_3_game_questions']} candidates hold a 3-game question; 1-game Top-1 among them "  # 回報先驗的效果
+        log(f"  prior on the 1-game questions (w {prior_prob:g}, T {temp:g}): {pri['candidates_of_3_game_questions']} candidates hold a 3-game question; 1-game Top-1 among them "  # 回報先驗的效果
             f"{pri['one_game_top1_in_them_before']} -> {pri['one_game_top1_in_them_after']}; 1-game questions with a new Top-1 {pri['one_game_top1_changed']}, with a new Top-5 {pri['one_game_top5_changed']}", flush=True)  # 套用前後的落點與改變題數
     if lent is not None:  # 有出借棋局時
         log(f"  lending (margin >= {lend:g}): {lent['questions_lent']} multi-game questions lent their games; 1-game questions with a new Top-1 {lent['one_game_top1_changed']}, "  # 回報出借的效果
@@ -119,26 +119,26 @@ def predict_pool(cand_path, q_path, doc, emb, store, assign, workers, log=print,
 
 
 def main(argv=None):  # 命令列進入點：預測兩個新增池後與原題池的列合併
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明文字取模組 docstring 的第一行
-    ap.add_argument("--tests-dir", required=True)  # 官方題目、候選與範例檔的資料夾
-    ap.add_argument("--fusion", required=True, help="experiments/pid_v2_sim.py --fusion-out")  # 融合文件（成分、權重、向量檔）
-    ap.add_argument("--trunk-store", nargs="*", default=[], help="pid_trunk_extract.py --official2 output (needed when the fusion names emb)")  # 每局主幹列所在的資料夾
-    ap.add_argument("--old-submission", required=True, help="800 rows for the original pools (predict_pid.py on the 10-30 files)")  # 原題池 800 列的來源
-    ap.add_argument("--assign", choices=["off", "auto", "on", "soft", "big"], default="off",  # 配對模式；最終流程用 big
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明文字取模組 docstring 的第一行
+    parser.add_argument("--tests-dir", required=True)  # 官方題目、候選與範例檔的資料夾
+    parser.add_argument("--fusion", required=True, help="experiments/pid_v2_sim.py --fusion-out")  # 融合文件（成分、權重、向量檔）
+    parser.add_argument("--trunk-store", nargs="*", default=[], help="pid_trunk_extract.py --official2 output (needed when the fusion names emb)")  # 每局主幹列所在的資料夾
+    parser.add_argument("--old-submission", required=True, help="800 rows for the original pools (predict_pid.py on the 10-30 files)")  # 原題池 800 列的來源
+    parser.add_argument("--assign", choices=["off", "auto", "on", "soft", "big"], default="off",  # 配對模式；最終流程用 big
                     help="soft = aicup_pid.assign.assign_soft with the document's soft_lam (off when it has none); big = one-to-one over the questions of two or more games only (2.37)")  # 各模式的說明
-    ap.add_argument("--big-lam", type=float, default=None, help="--assign big: soft assignment with this penalty instead of the hard one")  # 軟性配對的懲罰 λ（最終為 2）
-    ap.add_argument("--big-tau", type=float, default=None, help="--assign big: Sinkhorn prices with this temperature (aicup_pid.assign.assign_sinkhorn; METHOD_NOTES 2.122); with --big-lam the Top-1 stays the soft assignment's")  # Sinkhorn 溫度 τ（最終為 0.5）
-    ap.add_argument("--one-prior3", type=float, default=None, help="--assign big: prior of the 1-game questions (METHOD_NOTES 2.123, probe S3): the candidates assigned to the 3-game questions "  # 1 局題先驗的 w（最終為 0.05）
+    parser.add_argument("--big-lam", type=float, default=None, help="--assign big: soft assignment with this penalty instead of the hard one")  # 軟性配對的懲罰 λ（最終為 2）
+    parser.add_argument("--big-tau", type=float, default=None, help="--assign big: Sinkhorn prices with this temperature (aicup_pid.assign.assign_sinkhorn; METHOD_NOTES 2.122); with --big-lam the Top-1 stays the soft assignment's")  # Sinkhorn 溫度 τ（最終為 0.5）
+    parser.add_argument("--one-prior3", type=float, default=None, help="--assign big: prior of the 1-game questions (METHOD_NOTES 2.123, probe S3): the candidates assigned to the 3-game questions "  # 1 局題先驗的 w（最終為 0.05）
                     "share this probability of owning a 1-game question (independent draws would give them 1/6; estimated 0.014 [0.001, 0.062]); default: off")  # 說明文字的後半段
-    ap.add_argument("--prior-T", type=float, default=1.6, help="--one-prior3: temperature of the fused scores (fitted on the pseudo-pools' 1-game questions: 1.64 / 1.56)")  # 先驗的溫度 T
-    ap.add_argument("--lend-margin", type=float, default=None, help="--assign big: every multi-game question whose Top-1 leads its second choice by at least this much (fused score) lends its games "  # 出借棋局的領先門檻（未採用，預設關閉）
+    parser.add_argument("--prior-T", type=float, default=1.6, help="--one-prior3: temperature of the fused scores (fitted on the pseudo-pools' 1-game questions: 1.64 / 1.56)")  # 先驗的溫度 T
+    parser.add_argument("--lend-margin", type=float, default=None, help="--assign big: every multi-game question whose Top-1 leads its second choice by at least this much (fused score) lends its games "  # 出借棋局的領先門檻（未採用，預設關閉）
                     "to its assigned candidate, and the 1-game questions are re-scored against the enlarged reference sets (METHOD_NOTES 2.123); default: off")  # 說明文字的後半段
-    ap.add_argument("--workers", type=int, default=12)  # 解析棋譜的行程數
-    ap.add_argument("--out", required=True)  # 輸出的提交檔路徑
-    a = ap.parse_args(argv)  # 解析參數
-    t0 = time.time()  # 記下開始時間，報告用來算執行秒數
-    T = Path(a.tests_dir)  # 官方檔所在的資料夾
-    doc = json.loads(Path(a.fusion).read_text())  # 讀融合文件
+    parser.add_argument("--workers", type=int, default=12)  # 解析棋譜的行程數
+    parser.add_argument("--out", required=True)  # 輸出的提交檔路徑
+    args = parser.parse_args(argv)  # 解析參數
+    start_time = time.time()  # 記下開始時間，報告用來算執行秒數
+    tests_root = Path(args.tests_dir)  # 官方檔所在的資料夾
+    doc = json.loads(Path(args.fusion).read_text())  # 讀融合文件
     emb = store = None  # 預設不用嵌入與主幹列
     if "emb" in doc["components"]:  # 融合含每局嵌入成分時
         import torch  # 只在需要時載入 PyTorch
@@ -146,7 +146,7 @@ def main(argv=None):  # 命令列進入點：預測兩個新增池後與原題�
         embs = [PlayerEmbedding.from_state(torch.load(str(ROOT / m), map_location="cpu", weights_only=False)) for m in names]  # 在 CPU 上載入每個嵌入模型
         emb = embs[0] if len(embs) == 1 else embs  # 單一模型或模型清單
         wide = getattr(embs[0], "d_in", 256) == 640  # emb3：含各階段平均的列（pid_trunk_extract.py 帶有 `phase` 的分段檔）
-        store = v2.load_store_phase(*a.trunk_store) if wide else load_store(*a.trunk_store)  # 依模型輸入維度讀 640 或 256 維的主幹列
+        store = v2.load_store_phase(*args.trunk_store) if wide else load_store(*args.trunk_store)  # 依模型輸入維度讀 640 或 256 維的主幹列
         print(f"embedding {names} ({embs[0].players_trained} training players, {640 if wide else 256}-dim rows); {len(store)} trunk rows", flush=True)  # 回報嵌入模型與主幹列數
     seq = None  # 預設沒有序列網路向量
     if "seq" in doc["components"]:  # 融合含序列網路成分時
@@ -162,16 +162,16 @@ def main(argv=None):  # 命令列進入點：預測兩個新增池後與原題�
         print(f"sequence identity vectors: {len(paths)} network(s), {len(seqs[0])} games", flush=True)  # 回報網路數與局數
     new, reports, cand_ids = {}, [], {}  # 新增池的預測、題池報告與各題池的候選人 id
     for tag, prefix in (("public", "pub2_"), ("private", "priv2_")):  # 兩個新增池各自預測
-        rows, rep, players = predict_pool(T / f"player_identification_candidates2_{tag}.csv", T / f"player_identification_test2_{tag}.csv", doc, emb, store, a.assign, a.workers, seq=seq, big_lam=a.big_lam, big_tau=a.big_tau, lend=a.lend_margin,  # 傳入檔案、融合文件與配對設定
-                                          prior3=None if a.one_prior3 is None else (a.one_prior3, a.prior_T))  # 1 局題先驗的 (w, T)
+        rows, rep, players = predict_pool(tests_root / f"player_identification_candidates2_{tag}.csv", tests_root / f"player_identification_test2_{tag}.csv", doc, emb, store, args.assign, args.workers, seq=seq, big_lam=args.big_lam, big_tau=args.big_tau, lend=args.lend_margin,  # 傳入檔案、融合文件與配對設定
+                                          prior3=None if args.one_prior3 is None else (args.one_prior3, args.prior_T))  # 1 局題先驗的 (w, T)
         new.update({q: top for q, top in rows})  # 記下每題前 5 名
         reports.append(rep)  # 收集題池報告
         cand_ids[prefix] = players  # 記下這個題池的候選人
-    old = pd.read_csv(a.old_submission, dtype=str)  # 讀原題池的既有提交檔
-    sample = pd.read_csv(T / "sample_submission_player_v2.csv", dtype=str)  # 官方範例提交檔，決定列與順序
+    old = pd.read_csv(args.old_submission, dtype=str)  # 讀原題池的既有提交檔
+    sample = pd.read_csv(tests_root / "sample_submission_player_v2.csv", dtype=str)  # 官方範例提交檔，決定列與順序
     old_rows = {r.question_id: [getattr(r, f"top_{i}") for i in range(1, 6)] for r in old.itertuples()}  # 既有提交檔每題的前 5 名
     for tag, prefix in (("public", "pub_"), ("private", "priv_")):  # 讀原題池的候選人 id
-        cand_ids[prefix] = set(pd.read_csv(T / f"player_identification_candidates_{tag}.csv", dtype=str, usecols=["player_id"])["player_id"])  # 只讀 player_id 欄
+        cand_ids[prefix] = set(pd.read_csv(tests_root / f"player_identification_candidates_{tag}.csv", dtype=str, usecols=["player_id"])["player_id"])  # 只讀 player_id 欄
     out_rows, problems = [], []  # 輸出列與檢查出的問題
     for qid in sample.question_id:  # 依範例檔的順序組出每一列
         top = new.get(qid) or old_rows.get(qid)  # 新增池用新預測，原題池用既有的列
@@ -186,15 +186,15 @@ def main(argv=None):  # 命令列進入點：預測兩個新增池後與原題�
     if len(sub) != len(sample) or list(sub.question_id) != list(sample.question_id) or sub.isna().any().any():  # 列數、順序或缺值與範例不符
         problems.append("rows / order differ from the sample submission")  # 記錄問題
     counts = sub.question_id.str.extract(r"^([a-z0-9]+)_")[0].value_counts().to_dict()  # 各題池前綴的列數
-    Path(a.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
-    report = {"submission": str(a.out), "rows": len(sub), "rows_by_prefix": counts, "problems": problems, "fusion": doc, "old_submission": str(a.old_submission), "pools": reports,  # 檢查報告的內容
-              "seconds": time.time() - t0}  # 執行秒數
-    Path(a.out).with_suffix(".report.json").write_text(json.dumps(report, indent=1, default=str) + "\n")  # 不論成敗都寫出報告
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
+    report = {"submission": str(args.out), "rows": len(sub), "rows_by_prefix": counts, "problems": problems, "fusion": doc, "old_submission": str(args.old_submission), "pools": reports,  # 檢查報告的內容
+              "seconds": time.time() - start_time}  # 執行秒數
+    Path(args.out).with_suffix(".report.json").write_text(json.dumps(report, indent=1, default=str) + "\n")  # 不論成敗都寫出報告
     if problems:  # 有任何問題就不寫提交檔
         print(f"NOT written: {len(problems)} problems, e.g. {problems[:3]}", file=sys.stderr)  # 回報問題
         return 1  # 以失敗結束
-    sub.to_csv(a.out, index=False)  # 寫出 1,600 列的提交檔
-    print(f"wrote {a.out}: {len(sub)} rows {counts}; format check against the sample passed ({time.time() - t0:.0f} s)")  # 回報完成與格式檢查通過
+    sub.to_csv(args.out, index=False)  # 寫出 1,600 列的提交檔
+    print(f"wrote {args.out}: {len(sub)} rows {counts}; format check against the sample passed ({time.time() - start_time:.0f} s)")  # 回報完成與格式檢查通過
     return 0  # 成功結束
 
 

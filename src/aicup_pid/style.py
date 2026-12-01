@@ -70,13 +70,13 @@ def point_type(x, y):  # 開局點位類型
     return {(3, 3): "44", (2, 3): "34", (2, 2): "33", (2, 4): "35", (3, 4): "45"}.get((a, b), "other")  # 對應到點位名稱
 
 
-def _cheb(a, b):  # 切比雪夫距離
-    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))  # 兩軸距離取最大值
+def _cheb(point_a, point_b):  # 切比雪夫距離
+    return max(abs(point_a[0] - point_b[0]), abs(point_a[1] - point_b[1]))  # 兩軸距離取最大值
 
 
 def game_features(moves, early=30):  # 一局棋的風格特徵列
     """[len(FEATURE_NAMES)] floats of a parsed game's Black moves (zeros where Black has no moves)."""
-    f = dict.fromkeys(FEATURE_NAMES, 0.0)  # 所有特徵先設為 0
+    features = dict.fromkeys(FEATURE_NAMES, 0.0)  # 所有特徵先設為 0
     board = Board()  # 用來計算提子的棋盤
     n_black, prev_black, last_white = 0, None, None  # 黑棋手數、黑棋上一手、白棋上一手
     lines, prev_d, opp_d, early_lines = [], [], [], []  # 各手的線、與己方上一手距離、與白棋上一手距離、早期各手的線
@@ -104,29 +104,29 @@ def game_features(moves, early=30):  # 一局棋的風格特徵列
         else:  # 白棋的落子
             lost += board.play(2, x, y)  # 落子並累計黑棋被提的子數
             last_white = (x, y)  # 更新白棋上一手
-    f["log_moves"] = float(np.log1p(len(moves)))  # 總手數（含 pass）加 1 後取對數
-    f["black_moves"] = float(n_black)  # 黑棋手數
+    features["log_moves"] = float(np.log1p(len(moves)))  # 總手數（含 pass）加 1 後取對數
+    features["black_moves"] = float(n_black)  # 黑棋手數
     if n_black == 0:  # 黑棋沒有落子
-        return np.array([f[k] for k in FEATURE_NAMES])  # 其餘特徵維持 0
+        return np.array([features[k] for k in FEATURE_NAMES])  # 其餘特徵維持 0
     lines = np.asarray(lines)  # 轉成陣列以便計算各線的比例
     for k in LINES:  # 第 1..4 線
-        f[f"line_{k}"] = float((lines == k).mean())  # 各線的比例
-    f["line_5plus"] = float((lines >= 5).mean())  # 第 5 線以上的比例
+        features[f"line_{k}"] = float((lines == k).mean())  # 各線的比例
+    features["line_5plus"] = float((lines >= 5).mean())  # 第 5 線以上的比例
     for j, name in enumerate(("first", "second")):  # 第一手與第二手
         if j < len(firsts):  # 有這一手
-            f[f"{name}_{firsts[j]}"] = 1.0  # 點位類型的 one-hot
+            features[f"{name}_{firsts[j]}"] = 1.0  # 點位類型的 one-hot
     if prev_d:  # 有與己方上一手的距離
         d = np.asarray(prev_d)  # 轉成陣列以便計算各距離段的比例
-        f["prev_le2"], f["prev_3to5"], f["prev_ge6"], f["prev_mean"] = float((d <= 2).mean()), float(((d >= 3) & (d <= 5)).mean()), float((d >= 6).mean()), float(d.mean())  # 分段比例與平均距離
+        features["prev_le2"], features["prev_3to5"], features["prev_ge6"], features["prev_mean"] = float((d <= 2).mean()), float(((d >= 3) & (d <= 5)).mean()), float((d >= 6).mean()), float(d.mean())  # 分段比例與平均距離
     if opp_d:  # 有與白棋上一手的距離
         d = np.asarray(opp_d)  # 轉成陣列以便計算各距離段的比例
-        f["opp_le1"], f["opp_2"], f["opp_3to5"], f["opp_ge6"] = float((d <= 1).mean()), float((d == 2).mean()), float(((d >= 3) & (d <= 5)).mean()), float((d >= 6).mean())  # 分段比例
-    f["contact"] = contact / n_black  # 接觸手的比例
-    f["captures_made"], f["stones_lost"] = float(captures), float(lost)  # 提子數與被提子數
+        features["opp_le1"], features["opp_2"], features["opp_3to5"], features["opp_ge6"] = float((d <= 1).mean()), float((d == 2).mean()), float(((d >= 3) & (d <= 5)).mean()), float((d >= 6).mean())  # 分段比例
+    features["contact"] = contact / n_black  # 接觸手的比例
+    features["captures_made"], features["stones_lost"] = float(captures), float(lost)  # 提子數與被提子數
     if early_lines:  # 有早期的落子
         e = np.asarray(early_lines)  # 轉成陣列以便計算早期三、四線的比例
-        f["early_line3"], f["early_line4"] = float((e == 3).mean()), float((e == 4).mean())  # 早期三線與四線的比例
-    return np.array([f[k] for k in FEATURE_NAMES])  # 依固定順序輸出特徵列
+        features["early_line3"], features["early_line4"] = float((e == 3).mean()), float((e == 4).mean())  # 早期三線與四線的比例
+    return np.array([features[k] for k in FEATURE_NAMES])  # 依固定順序輸出特徵列
 
 
 class StyleModel:  # 高斯（類 LDA）的風格模型

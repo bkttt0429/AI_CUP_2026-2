@@ -28,10 +28,10 @@ def margins_of(S_f, top1):  # 計算每題的勝出差距
     return best - masked.max(axis=1)  # Top-1 減去其餘最高分；配對換掉 argmax 時可能為負
 
 
-def fuse(S, weights, comps=THREE):  # 用給定的融合權重合併各成分
+def fuse(comp_scores, weights, comps=THREE):  # 用給定的融合權重合併各成分
     fus = Fusion()  # 只借用 Fusion 的計分方法，不呼叫 fit
     fus.w = np.asarray(weights, dtype=float)  # 直接套用權重，不重新擬合
-    return fus.scores([S[c] for c in comps])  # 依成分順序逐列標準化後加權相加
+    return fus.scores([comp_scores[c] for c in comps])  # 依成分順序逐列標準化後加權相加
 
 
 def self_train(by_player, moves, feats, cfg, q_keys, S, weights, tau=3.0, rounds=1, assign=True, comps=THREE, k=5):  # 轉導式自我訓練的主流程

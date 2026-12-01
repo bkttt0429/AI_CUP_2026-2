@@ -12,7 +12,7 @@ games, up to cap games each, seeded) and, in the simulated pools, come from the 
 import hashlib  # 由玩家 id 衍生亂數種子
 
 import numpy as np  # 陣列運算
-import scipy.sparse as sp  # 稀疏的符記計數矩陣
+import scipy.sparse as scipy_sparse  # 稀疏的符記計數矩陣
 
 from aicup_pid.local import LocalModel  # 局部棋形模型
 from aicup_pid.orient import OrientModel  # 棋盤方向模型
@@ -63,7 +63,7 @@ class RefModel:  # 參考玩家親和度模型
                     rows.append(g)  # 這一局
                     cols.append(shift + model.vocab.get(tok, model.vocabulary))  # 符記的欄位（沒見過的放在該區塊最後一欄）
                     vals.append(1.0)  # 計數 1
-        return sp.csr_matrix((vals, (rows, cols)), shape=(len(games), self.logp.shape[1]), dtype=np.float32)  # 重複的座標會自動相加
+        return scipy_sparse.csr_matrix((vals, (rows, cols)), shape=(len(games), self.logp.shape[1]), dtype=np.float32)  # 重複的座標會自動相加
 
     def vectors(self, games):  # 每局對每位參考玩家的標準化對數概似
         """[G, R] per-game log-likelihoods under every reference, z-scored across the references."""

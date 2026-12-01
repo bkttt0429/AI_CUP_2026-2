@@ -8,19 +8,19 @@ import numpy as np  # 陣列運算
 import torch  # 以 L-BFGS 擬合權重
 
 
-def standardise(S):  # 逐列標準化分數
-    S = np.asarray(S, dtype=float)  # 輸入可為清單，統一成浮點陣列
-    mu = S.mean(axis=1, keepdims=True)  # 每列的平均
-    sd = S.std(axis=1, keepdims=True)  # 每列的標準差
+def standardise(scores):  # 逐列標準化分數
+    scores = np.asarray(scores, dtype=float)  # 輸入可為清單，統一成浮點陣列
+    mu = scores.mean(axis=1, keepdims=True)  # 每列的平均
+    sd = scores.std(axis=1, keepdims=True)  # 每列的標準差
     sd[sd < 1e-12] = 1.0  # 常數列不縮放，避免除以 0
-    return (S - mu) / sd  # 回傳標準化後的分數
+    return (scores - mu) / sd  # 回傳標準化後的分數
 
 
-def topk(S, k=5):  # 每題分數最高的 k 位候選人
-    """[Q, k] candidate indices with the highest scores, best first."""
-    S = np.asarray(S, dtype=float)  # 輸入可為清單，統一成浮點陣列
-    k = min(k, S.shape[1])  # 候選人不足 k 位時取全部
-    idx = np.argsort(-S, axis=1, kind="stable")[:, :k]  # 穩定排序，同分時保留原順序
+def topk(scores, top_k=5):  # 每題分數最高的 top_k 位候選人
+    """[Q, top_k] candidate indices with the highest scores, best first."""
+    scores = np.asarray(scores, dtype=float)  # 輸入可為清單，統一成浮點陣列
+    top_k = min(top_k, scores.shape[1])  # 候選人不足 top_k 位時取全部
+    idx = np.argsort(-scores, axis=1, kind="stable")[:, :top_k]  # 穩定排序，同分時保留原順序
     return idx  # 回傳索引
 
 
@@ -34,18 +34,18 @@ class Fusion:  # 各成分的線性融合
     def fit(self, components, truth):  # 以真實答案擬合權重
         Z = torch.tensor(np.stack([standardise(S) for S in components]), dtype=torch.float64)  # [J, Q, C]：成分 x 題目 x 候選人
         y = torch.tensor(np.asarray(truth, dtype=np.int64))  # 每題正解的候選人索引
-        w = torch.ones(Z.shape[0], dtype=torch.float64, requires_grad=True)  # 權重初值皆為 1
-        opt = torch.optim.LBFGS([w], lr=1.0, max_iter=self.max_iter, line_search_fn="strong_wolfe", tolerance_grad=1e-9, tolerance_change=1e-12)  # L-BFGS 最佳化器
+        weights = torch.ones(Z.shape[0], dtype=torch.float64, requires_grad=True)  # 權重初值皆為 1
+        opt = torch.optim.LBFGS([weights], lr=1.0, max_iter=self.max_iter, line_search_fn="strong_wolfe", tolerance_grad=1e-9, tolerance_change=1e-12)  # L-BFGS 最佳化器
 
         def closure():  # L-BFGS 每次需要重新計算損失
             opt.zero_grad()  # 清除梯度
-            logits = torch.einsum("j,jqc->qc", w, Z)  # 各成分加權相加
-            loss = torch.nn.functional.cross_entropy(logits, y) + self.l2 * (w ** 2).sum()  # 多項式負對數概似加上 L2
+            logits = torch.einsum("j,jqc->qc", weights, Z)  # 各成分加權相加
+            loss = torch.nn.functional.cross_entropy(logits, y) + self.l2 * (weights ** 2).sum()  # 多項式負對數概似加上 L2
             loss.backward()  # 反向傳遞
             return loss  # 回傳損失
 
         opt.step(closure)  # 執行最佳化
-        self.w = w.detach().numpy().copy()  # 存下權重
+        self.w = weights.detach().numpy().copy()  # 存下權重
         return self  # 回傳自身以便串接
 
     def scores(self, components):  # 計算融合分數

@@ -46,58 +46,58 @@ class PlayerEmbedding:  # 玩家嵌入：訓練、推論與存讀檔
         return torch.as_tensor((np.asarray(rows, np.float32) - self.mu) / self.sd, device=self.device)  # 以訓練列的平均與標準差標準化
 
     def fit(self, rows_by_player, aug_by_player=None, log=None):  # 逐情節訓練嵌入網路
-        c = self.cfg  # 設定的簡寫
-        rng = np.random.RandomState(c["seed"])  # 抽樣用的亂數
-        torch.manual_seed(c["seed"])  # 固定 PyTorch 的種子
-        players = sorted(p for p, r in rows_by_player.items() if len(r) >= c["min_games"])  # 棋局數足夠的玩家
+        config = self.cfg  # 設定的簡寫
+        rng = np.random.RandomState(config["seed"])  # 抽樣用的亂數
+        torch.manual_seed(config["seed"])  # 固定 PyTorch 的種子
+        players = sorted(p for p, r in rows_by_player.items() if len(r) >= config["min_games"])  # 棋局數足夠的玩家
         if len(players) < 2:  # 至少要兩位玩家才能對比
             raise ValueError("need at least two players with min_games rows")  # 無法訓練
         allrows = np.concatenate([rows_by_player[p] for p in players]).astype(np.float32)  # 所有訓練列
         self.mu, self.sd = allrows.mean(axis=0), allrows.std(axis=0) + 1e-6  # 標準化參數
-        X = {p: self._x(rows_by_player[p]) for p in players}  # 每位玩家標準化後的列
-        A = {p: self._x(aug_by_player[p]) for p in players if aug_by_player and aug_by_player.get(p) is not None} if aug_by_player else {}  # 對稱擴增的列（有提供才有）
+        scaled_rows = {p: self._x(rows_by_player[p]) for p in players}  # 每位玩家標準化後的列
+        aug_rows = {p: self._x(aug_by_player[p]) for p in players if aug_by_player and aug_by_player.get(p) is not None} if aug_by_player else {}  # 對稱擴增的列（有提供才有）
         self.d_in = int(allrows.shape[1])  # 256 維主幹列，或含各階段平均的 640 維（METHOD_NOTES 2.33）
-        self.net = EmbedNet(self.d_in, c["hidden"], c["d_out"], c["dropout"]).to(self.device)  # 建立網路
-        opt = torch.optim.AdamW(self.net.parameters(), lr=c["lr"], weight_decay=c["weight_decay"])  # AdamW 最佳化器
-        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=c["lr"], total_steps=c["steps"], pct_start=0.1)  # 單週期學習率排程
-        P = min(c["players_per_episode"], len(players))  # 每個情節的玩家數
+        self.net = EmbedNet(self.d_in, config["hidden"], config["d_out"], config["dropout"]).to(self.device)  # 建立網路
+        opt = torch.optim.AdamW(self.net.parameters(), lr=config["lr"], weight_decay=config["weight_decay"])  # AdamW 最佳化器
+        sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=config["lr"], total_steps=config["steps"], pct_start=0.1)  # 單週期學習率排程
+        n_episode_players = min(config["players_per_episode"], len(players))  # 每個情節的玩家數
         self.net.train()  # 切換到訓練模式
-        for step in range(c["steps"]):  # 每一步一個情節
-            batch = rng.choice(len(players), P, replace=False)  # 抽出本情節的玩家
+        for step in range(config["steps"]):  # 每一步一個情節
+            batch = rng.choice(len(players), n_episode_players, replace=False)  # 抽出本情節的玩家
             rows, owners, sides = [], [], []  # 本情節的列、所屬玩家、屬於查詢或支援
-            for b, i in enumerate(batch):  # 逐位玩家組出查詢集與支援集
+            for player_slot, i in enumerate(batch):  # 逐位玩家組出查詢集與支援集
                 p = players[i]  # 玩家 id
-                G = len(X[p])  # 該玩家的局數
-                n = int(min(rng.choice(c["query_sizes"]), max(1, G // 2)))  # 查詢集大小，最多一半的局數
+                G = len(scaled_rows[p])  # 該玩家的局數
+                n = int(min(rng.choice(config["query_sizes"]), max(1, G // 2)))  # 查詢集大小，最多一半的局數
                 perm = rng.permutation(G)  # 打散棋局
-                q_idx, s_idx = perm[:n], perm[n:n + c["support"]]  # 查詢與支援的棋局（不相交）
+                q_idx, s_idx = perm[:n], perm[n:n + config["support"]]  # 查詢與支援的棋局（不相交）
                 for idx, side in ((q_idx, 0), (s_idx, 1)):  # 0 = 查詢、1 = 支援
-                    xs = X[p][torch.as_tensor(idx, device=self.device)]  # 取出這些棋局的列
-                    if p in A and c["p_aug"] > 0:  # 有對稱擴增的列時
-                        m = torch.as_tensor(rng.rand(len(idx)) < c["p_aug"], device=self.device)  # 以機率 p_aug 決定要替換的列
-                        xs = torch.where(m[:, None], A[p][torch.as_tensor(idx, device=self.device)], xs)  # 換成對稱後的列
+                    xs = scaled_rows[p][torch.as_tensor(idx, device=self.device)]  # 取出這些棋局的列
+                    if p in aug_rows and config["p_aug"] > 0:  # 有對稱擴增的列時
+                        m = torch.as_tensor(rng.rand(len(idx)) < config["p_aug"], device=self.device)  # 以機率 p_aug 決定要替換的列
+                        xs = torch.where(m[:, None], aug_rows[p][torch.as_tensor(idx, device=self.device)], xs)  # 換成對稱後的列
                     rows.append(xs)  # 收集列
-                    owners.append(torch.full((len(idx),), b, device=self.device))  # 記下所屬玩家（情節內編號）
+                    owners.append(torch.full((len(idx),), player_slot, device=self.device))  # 記下所屬玩家（情節內編號）
                     sides.append(torch.full((len(idx),), side, device=self.device))  # 記下屬於查詢或支援
             x, own, side = torch.cat(rows), torch.cat(owners), torch.cat(sides)  # 合併成一個批次
             z = self.net(x)  # 每局的單位向量
             seg = own * 2 + side  # 每位玩家 2 個集合
-            sums = torch.zeros(2 * P, z.shape[1], device=self.device).index_add_(0, seg, z)  # 各集合的向量和
+            sums = torch.zeros(2 * n_episode_players, z.shape[1], device=self.device).index_add_(0, seg, z)  # 各集合的向量和
             sets = nn.functional.normalize(sums, dim=-1)  # 集合向量（正規化後的平均）
             q, s = sets[0::2], sets[1::2]  # 查詢集與支援集的向量
             logits = self.net.log_scale.exp() * q @ s.T  # scale 乘以餘弦相似度
-            target = torch.arange(P, device=self.device)  # 正解：同一位玩家
+            target = torch.arange(n_episode_players, device=self.device)  # 正解：同一位玩家
             loss = 0.5 * (nn.functional.cross_entropy(logits, target) + nn.functional.cross_entropy(logits.T, target))  # 雙向交叉熵
             opt.zero_grad()  # 清除梯度
             loss.backward()  # 反向傳遞
             opt.step()  # 更新權重
             sched.step()  # 更新學習率
-            if step % 250 == 0 or step == c["steps"] - 1:  # 每 250 步與最後一步記錄
+            if step % 250 == 0 or step == config["steps"] - 1:  # 每 250 步與最後一步記錄
                 acc = float((logits.argmax(dim=1) == target).float().mean())  # 情節內的 top-1 準確率
                 rec = {"step": step, "loss": float(loss.detach()), "acc": acc, "scale": float(self.net.log_scale.detach().exp())}  # 紀錄內容
                 self.history.append(rec)  # 加入訓練紀錄
                 if log:  # 有給記錄函式時
-                    log(f"  step {step}: loss {rec['loss']:.4f}, episode top-1 {acc:.3f} of {P}, scale {rec['scale']:.2f}", flush=True)  # 輸出進度
+                    log(f"  step {step}: loss {rec['loss']:.4f}, episode top-1 {acc:.3f} of {n_episode_players}, scale {rec['scale']:.2f}", flush=True)  # 輸出進度
         self.net.eval()  # 訓練完切回評估模式
         self.players_trained = len(players)  # 記下訓練玩家數
         return self  # 回傳自身以便串接
@@ -123,12 +123,12 @@ class PlayerEmbedding:  # 玩家嵌入：訓練、推論與存讀檔
                 "players_trained": self.players_trained, "d_in": getattr(self, "d_in", DIM)}  # 訓練玩家數與輸入維度
 
     @classmethod  # 類別方法：由存檔重建
-    def from_state(cls, st, device=None):  # 從 state_dict 載入模型
-        m = cls(**st["cfg"], device=device)  # 以存檔的設定建立物件
-        m.mu, m.sd, m.history, m.players_trained = st["mu"], st["sd"], st["history"], st["players_trained"]  # 還原標準化參數與紀錄
-        m.d_in = int(st.get("d_in", DIM))  # 舊檔沒有 d_in 時視為 256
-        m.net = EmbedNet(m.d_in, st["cfg"]["hidden"], st["cfg"]["d_out"], st["cfg"]["dropout"]).to(m.device)  # 建立相同結構的網路
-        m.net.load_state_dict(st["net"])  # 載入權重
+    def from_state(cls, state, device=None):  # 從 state_dict 載入模型
+        m = cls(**state["cfg"], device=device)  # 以存檔的設定建立物件
+        m.mu, m.sd, m.history, m.players_trained = state["mu"], state["sd"], state["history"], state["players_trained"]  # 還原標準化參數與紀錄
+        m.d_in = int(state.get("d_in", DIM))  # 舊檔沒有 d_in 時視為 256
+        m.net = EmbedNet(m.d_in, state["cfg"]["hidden"], state["cfg"]["d_out"], state["cfg"]["dropout"]).to(m.device)  # 建立相同結構的網路
+        m.net.load_state_dict(state["net"])  # 載入權重
         m.net.eval()  # 切換到評估模式
         return m  # 回傳模型
 
@@ -143,36 +143,36 @@ def score_embed(model, cand_keys_by_player, question_keys, store):  # 嵌入成�
     return model.scale * (Q @ C.T)  # scale 乘以餘弦
 
 
-def adapted(model, rows_by_player, steps=100, lr=1e-4, players_per_episode=256, query_sizes=(1, 2, 3, 5), seed=0):  # 以題池的候選人微調嵌入
+def adapted(model, rows_by_player, steps=100, learning_rate=1e-4, players_per_episode=256, query_sizes=(1, 2, 3, 5), seed=0):  # 以題池的候選人微調嵌入
     """A copy of `model` fine-tuned on one pool's own candidates (METHOD_NOTES 2.33): the same two-way set loss as fit, every
     episode drawing a query set and the remaining games as support from each sampled candidate. No question enters."""
     import copy  # 深層複製網路用
-    m = PlayerEmbedding(**model.cfg, device=model.device)  # 以相同設定建立新物件
-    m.mu, m.sd, m.history, m.players_trained = model.mu, model.sd, list(model.history), model.players_trained  # 沿用標準化參數與紀錄
-    m.net = copy.deepcopy(model.net)  # 複製網路，不動到原模型
-    m.d_in = getattr(model, "d_in", DIM)  # 輸入維度
+    tuned_model = PlayerEmbedding(**model.cfg, device=model.device)  # 以相同設定建立新物件
+    tuned_model.mu, tuned_model.sd, tuned_model.history, tuned_model.players_trained = model.mu, model.sd, list(model.history), model.players_trained  # 沿用標準化參數與紀錄
+    tuned_model.net = copy.deepcopy(model.net)  # 複製網路，不動到原模型
+    tuned_model.d_in = getattr(model, "d_in", DIM)  # 輸入維度
     rng = np.random.RandomState(seed)  # 抽樣用的亂數
     torch.manual_seed(seed)  # 固定 PyTorch 的種子
     players = sorted(p for p, r in rows_by_player.items() if len(r) >= 2)  # 至少 2 局才能分出查詢與支援
-    X = {p: m._x(rows_by_player[p]) for p in players}  # 標準化後的列
-    P = min(players_per_episode, len(players))  # 每個情節的玩家數
-    opt = torch.optim.AdamW(m.net.parameters(), lr=lr, weight_decay=model.cfg["weight_decay"])  # 微調用的最佳化器
-    m.net.train()  # 切換到訓練模式
+    scaled_rows = {p: tuned_model._x(rows_by_player[p]) for p in players}  # 標準化後的列
+    n_episode_players = min(players_per_episode, len(players))  # 每個情節的玩家數
+    opt = torch.optim.AdamW(tuned_model.net.parameters(), lr=learning_rate, weight_decay=model.cfg["weight_decay"])  # 微調用的最佳化器
+    tuned_model.net.train()  # 切換到訓練模式
     for _ in range(steps):  # 每一步一個情節
         rows, seg = [], []  # 本情節的列與集合編號
-        for b, i in enumerate(rng.choice(len(players), P, replace=False)):  # 逐位抽到的候選人
-            G = len(X[players[i]])  # 該候選人的局數
+        for b, i in enumerate(rng.choice(len(players), n_episode_players, replace=False)):  # 逐位抽到的候選人
+            G = len(scaled_rows[players[i]])  # 該候選人的局數
             n = int(min(rng.choice(query_sizes), G - 1))  # 查詢集大小，至少留 1 局當支援
             perm = rng.permutation(G)  # 打散棋局
-            rows.append(X[players[i]][torch.as_tensor(perm, device=m.device)])  # 依打散後的順序取全部棋局
-            seg.append(torch.as_tensor([2 * b] * n + [2 * b + 1] * (G - n), device=m.device))  # 前 n 局為查詢，其餘為支援
-        z = m.net(torch.cat(rows))  # 每局的單位向量
-        sets = nn.functional.normalize(torch.zeros(2 * P, z.shape[1], device=m.device).index_add_(0, torch.cat(seg), z), dim=-1)  # 各集合正規化後的向量
-        logits = m.net.log_scale.exp() * sets[0::2] @ sets[1::2].T  # 查詢對支援：scale 乘以餘弦
-        target = torch.arange(P, device=m.device)  # 正解：同一位候選人
+            rows.append(scaled_rows[players[i]][torch.as_tensor(perm, device=tuned_model.device)])  # 依打散後的順序取全部棋局
+            seg.append(torch.as_tensor([2 * b] * n + [2 * b + 1] * (G - n), device=tuned_model.device))  # 前 n 局為查詢，其餘為支援
+        z = tuned_model.net(torch.cat(rows))  # 每局的單位向量
+        sets = nn.functional.normalize(torch.zeros(2 * n_episode_players, z.shape[1], device=tuned_model.device).index_add_(0, torch.cat(seg), z), dim=-1)  # 各集合正規化後的向量
+        logits = tuned_model.net.log_scale.exp() * sets[0::2] @ sets[1::2].T  # 查詢對支援：scale 乘以餘弦
+        target = torch.arange(n_episode_players, device=tuned_model.device)  # 正解：同一位候選人
         loss = 0.5 * (nn.functional.cross_entropy(logits, target) + nn.functional.cross_entropy(logits.T, target))  # 雙向交叉熵
         opt.zero_grad()  # 清除梯度
         loss.backward()  # 反向傳遞
         opt.step()  # 更新權重
-    m.net.eval()  # 切回評估模式
-    return m  # 回傳微調後的副本
+    tuned_model.net.eval()  # 切回評估模式
+    return tuned_model  # 回傳微調後的副本

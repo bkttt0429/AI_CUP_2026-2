@@ -8,8 +8,8 @@ from collections import Counter  # 逐題池計數
 from pathlib import Path  # 以路徑物件處理檔案
 
 
-def read(p):  # 讀入一個提交檔
-    with open(p, newline="") as fh:  # 依 csv 模組的要求開檔
+def read(submission_path):  # 讀入一個提交檔
+    with open(submission_path, newline="") as fh:  # 依 csv 模組的要求開檔
         return {r["question_id"]: [r[f"top_{i}"] for i in range(1, 6)] for r in csv.DictReader(fh)}  # 題目編號 → 前 5 名
 
 

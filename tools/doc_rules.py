@@ -84,7 +84,7 @@ def check_links(path, tracked, dirs):  # 檢查一個現行文件的內部連結
     """回傳指向不存在檔案或目錄的相對連結。"""
     problems = []  # 收集違規
     base = (ROOT / path).parent  # 相對連結以文件所在目錄為基準
-    for n, line in enumerate((ROOT / path).read_text("utf-8").splitlines(), 1):  # 逐行掃描
+    for line_no, line in enumerate((ROOT / path).read_text("utf-8").splitlines(), 1):  # 逐行掃描
         for target in LINK.findall(line):  # 每一個連結目標
             if re.match(r"^[a-z]+:", target) or target.startswith("#"):  # 外部網址或頁內錨點
                 continue  # 不檢查
@@ -97,7 +97,7 @@ def check_links(path, tracked, dirs):  # 檢查一個現行文件的內部連結
             except ValueError:  # 指到儲存庫外（例如並排的另一個儲存庫）
                 continue  # 不檢查
             if key not in tracked and key not in dirs:  # 既不是檔案也不是目錄
-                problems.append(f"{path}:{n}: 連結的目標不存在：{target}")  # 回報
+                problems.append(f"{path}:{line_no}: 連結的目標不存在：{target}")  # 回報
     return problems  # 回傳違規
 
 

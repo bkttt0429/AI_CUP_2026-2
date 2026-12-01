@@ -90,25 +90,25 @@ def length_quantiles(n_moves, n_black):  # 棋局長度的分位數（檢查 4�
 
 def legality(sgfs, colour="B"):  # 棋譜合法性（檢查 5）
     """check_game over every record: counts, the first MAX_EXAMPLES errors, HD counts and the usable keys in order."""
-    n_bad, errors, hd, usable = 0, [], Counter(), []  # 不合法局數、錯誤例子、HD 計數、可用鍵
+    n_bad, errors, hd_counts, usable = 0, [], Counter(), []  # 不合法局數、錯誤例子、HD 計數、可用鍵
     for k, sgf in sgfs.items():  # 逐局檢查
         ok, info = check_game(sgf, colour)  # 依指定的執色重播
-        hd[str(info["handicap"]) if info["handicap"] is not None else "none"] += 1  # 累計 HD 值（沒有 HD 記為 none）
+        hd_counts[str(info["handicap"]) if info["handicap"] is not None else "none"] += 1  # 累計 HD 值（沒有 HD 記為 none）
         if ok:  # 可以重播
             usable.append(k)  # 記為可用
         else:  # 重播失敗
             n_bad += 1  # 累計不合法局數
             if len(errors) < MAX_EXAMPLES:  # 例子數尚未達上限
                 errors.append({"key": k, "error": info["error"]})  # 記下錯誤原因
-    return {"n": len(sgfs), "n_bad": n_bad, "errors": errors, "handicap_counts": dict(hd), "usable_keys": usable}  # 回傳統計結果
+    return {"n": len(sgfs), "n_bad": n_bad, "errors": errors, "handicap_counts": dict(hd_counts), "usable_keys": usable}  # 回傳統計結果
 
 
 # ---------------------------------------------------------------- 開局分布偏移（檢查 6）
 
-def black_prefix(moves, k):  # 黑棋開局前 k 手的座標序列
-    """Canonical coordinates of Black's first k moves among the first 2k plies (the opening model's token path)."""
-    cs, _ = canonical(moves, 2 * k)  # 以前 2k 手決定標準方向
-    return tuple(cs[i] for i, (c, *_) in enumerate(moves[:2 * k]) if c == "B")[:k]  # 取黑棋的座標，最多 k 手
+def black_prefix(moves, n_black_moves):  # 黑棋開局前 n_black_moves 手的座標序列
+    """Canonical coordinates of Black's first n_black_moves moves among the first 2 * n_black_moves plies (the opening model's token path)."""
+    cs, _ = canonical(moves, 2 * n_black_moves)  # 以前 2k 手決定標準方向
+    return tuple(cs[i] for i, (c, *_) in enumerate(moves[:2 * n_black_moves]) if c == "B")[:n_black_moves]  # 取黑棋的座標，最多 n_black_moves 手
 
 
 def js_divergence(count_p, count_q):  # 兩個分布的 JS 散度
@@ -131,17 +131,17 @@ def opening_shift(q_moves, c_moves, k, n_null=20, seed=0, factor=SHIFT_FACTOR): 
     """JS divergence between the query games' and the candidate games' Black-prefix distributions, against a null of
     random candidate splits of the same size; flag = observed > factor * max(null)."""
     tq = [black_prefix(m, k) for m in q_moves]  # 題目棋局的黑棋前綴
-    tc = [black_prefix(m, k) for m in c_moves]  # 候選人棋局的黑棋前綴
-    out = {"k": int(k), "n_query": len(tq), "n_candidate": len(tc), "observed": None, "null": [], "null_mean": None, "null_max": None,  # 先填入預設值
+    cand_prefixes = [black_prefix(m, k) for m in c_moves]  # 候選人棋局的黑棋前綴
+    out = {"k": int(k), "n_query": len(tq), "n_candidate": len(cand_prefixes), "observed": None, "null": [], "null_mean": None, "null_max": None,  # 先填入預設值
            "ratio_to_null_max": None, "flag": None}  # 資料不足時維持 None
-    if not tq or len(tc) < 2:  # 資料不足以比較
+    if not tq or len(cand_prefixes) < 2:  # 資料不足以比較
         return out  # 回傳預設值
-    out["observed"] = js_divergence(Counter(tq), Counter(tc))  # 觀察到的散度
-    nq = min(len(tq), len(tc) // 2)  # 虛無切分的一組取與題目相同的局數，但不超過候選棋局的一半
+    out["observed"] = js_divergence(Counter(tq), Counter(cand_prefixes))  # 觀察到的散度
+    nq = min(len(tq), len(cand_prefixes) // 2)  # 虛無切分的一組取與題目相同的局數，但不超過候選棋局的一半
     rng = np.random.RandomState(seed)  # 固定種子的亂數
     for _ in range(n_null):  # 產生虛無分布
-        perm = rng.permutation(len(tc))  # 隨機打散候選棋局
-        out["null"].append(js_divergence(Counter(tc[i] for i in perm[:nq]), Counter(tc[i] for i in perm[nq:])))  # 候選棋局隨機分成 nq 局與其餘兩組，兩組之間的散度
+        perm = rng.permutation(len(cand_prefixes))  # 隨機打散候選棋局
+        out["null"].append(js_divergence(Counter(cand_prefixes[i] for i in perm[:nq]), Counter(cand_prefixes[i] for i in perm[nq:])))  # 候選棋局隨機分成 nq 局與其餘兩組，兩組之間的散度
     out["null_mean"], out["null_max"] = float(np.mean(out["null"])), float(np.max(out["null"]))  # 虛無分布的平均與最大值
     out["ratio_to_null_max"] = float(out["observed"] / out["null_max"]) if out["null_max"] > 0 else None  # 觀察值相對虛無最大值的倍數
     out["flag"] = bool(out["observed"] > factor * out["null_max"])  # 超過倍數門檻就標記為偏移
@@ -157,18 +157,18 @@ def self_identification(by_player, moves, feats, cfg, weights, seed=0, model_gam
     at least one question whose Top-1 is someone else."""
     sizes = sorted(int(m) for m in sizes)  # 題目局數由小到大
     model_keys, q_rows, skipped = {}, [], 0  # 擬合用的棋局、題目列、略過的人數
-    for p in sorted(by_player):  # 依 id 逐位候選人
-        keys = sorted(by_player[p])  # 該候選人的棋局鍵
+    for player_id in sorted(by_player):  # 依 id 逐位候選人
+        keys = sorted(by_player[player_id])  # 該候選人的棋局鍵
         if len(keys) < model_games + sizes[0]:  # 棋局不夠切出最小的一題
             skipped += 1  # 計入略過
             continue  # 換下一位
-        keys = [keys[i] for i in pools._player_rng(seed, p).permutation(len(keys))]  # 以玩家 id 衍生的種子打散
-        model_keys[p] = keys[:model_games]  # 前 model_games 局擬合模型
+        keys = [keys[i] for i in pools._player_rng(seed, player_id).permutation(len(keys))]  # 以玩家 id 衍生的種子打散
+        model_keys[player_id] = keys[:model_games]  # 前 model_games 局擬合模型
         rest = keys[model_games:]  # 其餘拿來出題
         for m in sizes:  # 每種局數出一題
             if len(rest) < m:  # 剩餘棋局不夠
                 break  # 停止出題
-            q_rows.append((p, m, rest[:m]))  # 記下題目（擁有者、局數、棋局）
+            q_rows.append((player_id, m, rest[:m]))  # 記下題目（擁有者、局數、棋局）
             rest = rest[m:]  # 移除用掉的棋局
     out = {"n_candidates": len(model_keys), "n_skipped": skipped, "n_questions": len(q_rows), "model_games": int(model_games),  # 規模資訊
            "scores": None, "fusion_margin_quantiles": None, "candidates_misidentified": None}  # 結果欄位先填 None
@@ -212,22 +212,22 @@ def confident_distinct(S_f, frac=CONFIDENT_FRACTION):  # 有把握的題目中�
 
 def top1_collisions(S_f, n_games, fraction=ONE_TO_ONE_FRACTION):  # 判斷題池是否像一人一題
     """How many distinct candidates the questions' Top-1 picks name, overall and per size, against the random expectation
-    C (1 - (1 - 1/C)^Q); one_to_one_likely when distinct >= fraction * Q; one_to_one_likely_v2 adds the confident-half clause
+    n_candidates (1 - (1 - 1/n_candidates)^n_questions); one_to_one_likely when distinct >= fraction * n_questions; one_to_one_likely_v2 adds the confident-half clause
     (predict_pid.py --assign auto uses v2; the file-check flags keep the first rule)."""
-    S = np.asarray(S_f, dtype=float)  # 輸入可為清單，統一成浮點陣列
+    fused_scores = np.asarray(S_f, dtype=float)  # 輸入可為清單，統一成浮點陣列
     n_games = np.asarray(n_games)  # 每題局數
-    Q, C = S.shape  # 題數與候選人數
-    if Q == 0:  # 沒有題目
-        return {"n_questions": 0, "n_candidates": int(C), "distinct_top1": 0, "expected_random": 0.0, "by_n": {}, "one_to_one_likely": None,  # 回傳空報告
+    n_questions, n_candidates = fused_scores.shape  # 題數與候選人數
+    if n_questions == 0:  # 沒有題目
+        return {"n_questions": 0, "n_candidates": int(n_candidates), "distinct_top1": 0, "expected_random": 0.0, "by_n": {}, "one_to_one_likely": None,  # 回傳空報告
                 "confident_distinct": None, "one_to_one_likely_v2": None}  # 判斷欄位為 None
-    t1 = np.argmax(S, axis=1)  # 每題的 Top-1
+    t1 = np.argmax(fused_scores, axis=1)  # 每題的 Top-1
     distinct = len(set(t1.tolist()))  # 不同 Top-1 的數目
-    return {"n_questions": int(Q), "n_candidates": int(C), "distinct_top1": int(distinct),  # 規模與不同 Top-1 數
-            "expected_random": float(C * (1 - (1 - 1 / C) ** Q)) if C > 0 else 0.0,  # 每題隨機抽人時的期望不同數
+    return {"n_questions": int(n_questions), "n_candidates": int(n_candidates), "distinct_top1": int(distinct),  # 規模與不同 Top-1 數
+            "expected_random": float(n_candidates * (1 - (1 - 1 / n_candidates) ** n_questions)) if n_candidates > 0 else 0.0,  # 每題隨機抽人時的期望不同數
             "by_n": {str(n): len(set(t1[n_games == n].tolist())) for n in sorted(set(n_games.tolist()))},  # 各局數的不同 Top-1 數
-            "one_to_one_likely": bool(distinct >= fraction * Q), "confident_distinct": (conf := confident_distinct(S)),  # 第一條規則與有把握一半的統計量
+            "one_to_one_likely": bool(distinct >= fraction * n_questions), "confident_distinct": (conf := confident_distinct(fused_scores)),  # 第一條規則與有把握一半的統計量
             # v2：87.5% 規則，或題目不多於候選人且較有把握的一半中 >= 95% 的 Top-1 互不相同（困難的區塊）
-            "one_to_one_likely_v2": bool(distinct >= fraction * Q or (Q <= C and conf >= CONFIDENT_DISTINCT))}  # 規則 v2 的判斷
+            "one_to_one_likely_v2": bool(distinct >= fraction * n_questions or (n_questions <= n_candidates and conf >= CONFIDENT_DISTINCT))}  # 規則 v2 的判斷
 
 
 def num_games_counts(questions):  # 各宣告局數的題數（檢查 9）

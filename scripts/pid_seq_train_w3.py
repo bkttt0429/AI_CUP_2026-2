@@ -42,12 +42,12 @@ import sys  # 調整模組搜尋路徑與結束碼
 from pathlib import Path  # 路徑操作
 
 sys.path.append(str(Path(__file__).resolve().parent))  # 讓同資料夾的 pid_seq_train_w 可被匯入（放在搜尋路徑最後，不影響其他模組的解析順序）
-import pid_seq_train_w as tw  # noqa: E402  三支訓練程式共用的本體（train）、棋局載入與 fork 驅動；它會自行匯入棋力 session 的 m88_seqid
+import pid_seq_train_w as seq_train  # noqa: E402  三支訓練程式共用的本體（train）、棋局載入與 fork 驅動；它會自行匯入棋力 session 的 m88_seqid
 
 
 def main(argv=None):  # 訓練一個序列網路
     """本檔的進入點：以第 3 級的視窗選項呼叫 pid_seq_train_w.py 的 train（三支訓練程式共用的本體）。"""
-    return tw.train(argv, 3, __doc__)  # 本體在 pid_seq_train_w.py 的 train
+    return seq_train.train(argv, 3, __doc__)  # 本體在 pid_seq_train_w.py 的 train
 
 
 def main_fork(argv):  # 一個工作內多個網路共用一份棋局
@@ -58,7 +58,7 @@ def main_fork(argv):  # 一個工作內多個網路共用一份棋局
     A trainer sets its GPU before CUDA starts and writes to its log. Why: on the shared nodes every private copy (95-180 GB)
     is slow to allocate when the page cache is full, and eight copies run into the node's commit limit; /dev/shm is not
     reliable (it was full of another user's files on 25a-hgpn069)."""
-    return tw.fork_networks(argv, main)  # 本體在 pid_seq_train_w.py 的 fork_networks（重複函式合併後的共用版本）
+    return seq_train.fork_networks(argv, main)  # 本體在 pid_seq_train_w.py 的 fork_networks（重複函式合併後的共用版本）
 
 
 if __name__ == "__main__":  # 直接執行時

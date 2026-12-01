@@ -59,8 +59,8 @@ class TrainingIndex:  # 訓練集的重複查詢索引
     def __init__(self, meta, by_hash, seconds=0.0):  # 保存索引內容
         self.meta, self.by_hash, self.seconds = meta, by_hash, seconds  # 每局資訊、雜湊對照、建立耗時
 
-    def lookup(self, h):  # 查詢一個雜湊
-        return list(self.by_hash.get(h, ()))  # 雜湊相同的列號（沒有則為空清單）
+    def lookup(self, hash_value):  # 查詢一個雜湊
+        return list(self.by_hash.get(hash_value, ()))  # 雜湊相同的列號（沒有則為空清單）
 
     def black_lengths(self):  # 執黑棋局的長度
         """(n_moves, n_black) arrays of the Black games."""
@@ -70,18 +70,18 @@ class TrainingIndex:  # 訓練集的重複查詢索引
 
 def build_training_index(train_dir, workers=1, chunksize=20000, max_games=None, log=print):  # 建立訓練集的雜湊索引
     """Hash every game of train_<rank>.csv (LEVELS order, files that exist) in chunks; max_games stops early (smoke tests)."""
-    t0 = time.time()  # 記下開始時間，最後回報建立索引的耗時
+    start_time = time.time()  # 記下開始時間，最後回報建立索引的耗時
     pool = mp.get_context("fork").Pool(workers) if workers > 1 else None  # 多行程時建立 fork 行程池
-    frames, by_hash, n = [], {}, 0  # 各塊的資訊表、雜湊對照、已處理的局數
+    frames, by_hash, n_total = [], {}, 0  # 各塊的資訊表、雜湊對照、已處理的局數
     try:  # 確保最後會關閉行程池
         for r in LEVELS:  # 依等級逐檔處理
             path = Path(train_dir) / f"train_{r}.csv"  # 該等級的訓練檔
             if not path.exists():  # 檔案不存在
                 continue  # 略過
-            t1, n_file = time.time(), 0  # 該檔的計時與局數
+            file_start, n_file = time.time(), 0  # 該檔的計時與局數
             for chunk in pd.read_csv(path, usecols=USECOLS, dtype=str, keep_default_na=False, chunksize=chunksize):  # 分塊讀取
                 if max_games is not None:  # 有局數上限時
-                    chunk = chunk.iloc[:max(max_games - n, 0)]  # 截到剩餘的額度
+                    chunk = chunk.iloc[:max(max_games - n_total, 0)]  # 截到剩餘的額度
                     if len(chunk) == 0:  # 額度已用完
                         break  # 停止讀這個檔
                 texts = chunk["sgf_content"].tolist()  # 這一塊的棋譜文字
@@ -92,17 +92,17 @@ def build_training_index(train_dir, workers=1, chunksize=20000, max_games=None, 
                                             "n_black": np.array([b for _, _, b in res], dtype=np.int32)}))  # 黑棋手數
                 for i, (h, _, _) in enumerate(res):  # 登記每局的雜湊
                     if h is not None:  # 有落子的棋局才有雜湊
-                        by_hash.setdefault(h, []).append(n + i)  # 雜湊對應到全域列號
-                n += len(chunk)  # 累計總局數
+                        by_hash.setdefault(h, []).append(n_total + i)  # 雜湊對應到全域列號
+                n_total += len(chunk)  # 累計總局數
                 n_file += len(chunk)  # 累計該檔的局數
-                if max_games is not None and n >= max_games:  # 達到上限
+                if max_games is not None and n_total >= max_games:  # 達到上限
                     break  # 停止讀這個檔
-            log(f"training index: {path.name} {n_file} games in {time.time() - t1:.0f} s ({n} so far)", flush=True)  # 回報進度
-            if max_games is not None and n >= max_games:  # 達到上限
+            log(f"training index: {path.name} {n_file} games in {time.time() - file_start:.0f} s ({n_total} so far)", flush=True)  # 回報進度
+            if max_games is not None and n_total >= max_games:  # 達到上限
                 break  # 不再讀其他檔
     finally:  # 不論成功與否
         if pool is not None:  # 有建立行程池時
             pool.close()  # 停止接收工作
             pool.join()  # 等待行程結束
     meta = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=COLUMNS)  # 合併所有塊（沒有資料時為空表）
-    return TrainingIndex(meta[COLUMNS], by_hash, time.time() - t0)  # 回傳索引與耗時
+    return TrainingIndex(meta[COLUMNS], by_hash, time.time() - start_time)  # 回傳索引與耗時
