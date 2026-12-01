@@ -41,7 +41,8 @@ def assignment_report(scores, assigned):  # 統計配對前後的差異
     scores = np.asarray(scores, dtype=float)  # 輸入可為清單，統一成浮點陣列
     Q, C = scores.shape  # 題數與候選人數
     if Q == 0:  # 沒有題目
-        return {"n_questions": 0, "n_candidates": int(C), "distinct_top1_before": 0, "distinct_top1_after": 0, "n_top1_changed": 0}  # 回傳全為 0 的報告
+        return {"n_questions": 0, "n_candidates": int(C), "distinct_top1_before": 0,  # 回傳全為 0 的報告
+            "distinct_top1_after": 0, "n_top1_changed": 0}  # 配對後的不同 Top-1 數與改變題數也為 0
     before = np.argmax(scores, axis=1)  # 配對前的逐題 Top-1
     after = np.asarray(assigned)[:, 0]  # 配對後的 Top-1
     return {"n_questions": int(Q), "n_candidates": int(C), "distinct_top1_before": int(len(set(before.tolist()))),  # 規模與配對前的不同 Top-1 數

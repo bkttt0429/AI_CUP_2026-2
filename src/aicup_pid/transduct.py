@@ -45,7 +45,8 @@ def self_train(by_player, moves, feats, cfg, q_keys, S, weights, tau=3.0, rounds
     history, confident = [], np.zeros(0, dtype=int)  # 各輪紀錄；rounds 為 0 時回傳空的有把握清單
     for r in range(rounds):  # 逐輪擴充棋譜庫並重新計分
         confident = np.flatnonzero(margins_of(S_f, idx[:, 0]) >= tau)  # 勝出差距達 tau 的題目視為已解
-        history.append({"round": r + 1, "confident": int(len(confident)), "games_added": int(sum(len(q_keys[q]) for q in confident)),  # 記錄本輪有把握的題數與加入的局數
+        history.append({"round": r + 1, "confident": int(len(confident)),  # 記錄本輪有把握的題數與加入的局數
+                "games_added": int(sum(len(q_keys[q]) for q in confident)),  # 這些題目加入的棋局總數
                         "margin_threshold": float(tau)})  # 以及本輪使用的門檻
         if len(confident) == 0:  # 沒有任何有把握的題目
             break  # 提前結束，保留目前的排序

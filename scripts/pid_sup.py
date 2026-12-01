@@ -31,7 +31,8 @@ def fit(rows, owners, n_components=64, ridge=1e-3):  # 由每局統計列求有�
     Sw = resid.T @ resid / max(len(X) - len(cnt), 1)  # 玩家內共變異
     Sb = np.cov(cm.T)  # 玩家間共變異
     lam, W = eigh(Sb, Sw + ridge * np.trace(Sw) / len(Sw) * np.eye(len(Sw)))  # 玩家間對玩家內變異比的廣義特徵向量（加脊正則）
-    return mu.astype(np.float32), sd.astype(np.float32), W[:, ::-1][:, :n_components].astype(np.float32), lam[::-1][:n_components]  # 取變異比最大的 n_components 個方向與其比值
+    return mu.astype(np.float32), sd.astype(np.float32), W[:, ::-1][:,  # 取變異比最大的 n_components 個方向與其比值
+        :n_components].astype(np.float32), lam[::-1][:n_components]  # 只留前 n_components 欄與對應的變異比
 
 
 def fit_means(X, owners, n_components=64, ridge=1e-3):  # 任意多個每局平均區塊的有監督投影
@@ -44,11 +45,13 @@ def fit_means(X, owners, n_components=64, ridge=1e-3):  # 任意多個每局平�
     X = (X - mu) / sd  # 逐維度標準化
     _pl, inv = np.unique(owners, return_inverse=True)  # 每局所屬玩家的索引
     cnt = np.bincount(inv).astype(float)  # 每位玩家的局數
-    cm = np.asarray(csr_matrix((np.ones(len(X)), (inv, np.arange(len(X)))), shape=(len(cnt), len(X))) @ X) / cnt[:, None]  # 玩家 × 局的指示矩陣乘 X，得每位玩家的平均
+    cm = np.asarray(csr_matrix((np.ones(len(X)), (inv, np.arange(len(X)))), shape=(len(cnt), len(X))) @ X) / cnt[:,  # 玩家 × 局的指示矩陣乘 X，得每位玩家的平均
+        None]  # 局數擴成欄向量，逐列相除
     resid = X - cm[inv]  # 玩家內的偏差
     Sw = resid.T @ resid / max(len(X) - len(cnt), 1)  # 玩家內共變異
     lam, W = eigh(np.cov(cm.T), Sw + ridge * np.trace(Sw) / len(Sw) * np.eye(len(Sw)))  # 玩家間對玩家內變異比的廣義特徵向量（加脊正則）
-    return mu.astype(np.float32), sd.astype(np.float32), W[:, ::-1][:, :n_components].astype(np.float32), lam[::-1][:n_components]  # 取變異比最大的 n_components 個方向與其比值
+    return mu.astype(np.float32), sd.astype(np.float32), W[:, ::-1][:,  # 取變異比最大的 n_components 個方向與其比值
+        :n_components].astype(np.float32), lam[::-1][:n_components]  # 只留前 n_components 欄與對應的變異比
 
 
 def load_sup(dirs, stats=None):  # 讀入有監督逐手特徵的分段檔
@@ -82,7 +85,8 @@ def load_sup(dirs, stats=None):  # 讀入有監督逐手特徵的分段檔
         allf = np.concatenate(feature_parts).astype(np.float32)  # 全部手的特徵
         m, sd = allf.mean(0), allf.std(0) + 1e-6  # 用它們自己的統計
         del allf  # 釋放暫時的大陣列
-    Z = np.concatenate([(x.astype(np.float32) / 20.0 if k == "q" else (x.astype(np.float32) - m) / sd).astype(np.float16) for x, k in zip(feature_parts, kinds)])  # 量化檔除以 20 還原，浮點檔標準化
+    Z = np.concatenate([(x.astype(np.float32) / 20.0 if k == "q" else (x.astype(np.float32) - m) / sd)  # 量化檔除以 20 還原，浮點檔標準化
+            .astype(np.float16) for x, k in zip(feature_parts, kinds)])  # 各段轉成 float16 後串接
     keys, n, t = np.concatenate(keys), np.concatenate(ply_counts), np.concatenate(ply_numbers)  # 合併各分段檔
     start = np.concatenate([[0], np.cumsum(n)[:-1]])  # 每局在 Z 中的起始列
     return {k: (int(s_), int(m_)) for k, s_, m_ in zip(keys.tolist(), start.tolist(), n.tolist())}, t, Z  # 棋局鍵 -> (起始列, 手數)，以及手數編號與特徵

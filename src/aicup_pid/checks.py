@@ -51,7 +51,8 @@ def summarise_overlap(dups, owner):  # 彙整每位玩家的重複情形
     return {"n_games_checked": len(owner), "n_dup_games": len(dups), "n_players_with_dups": len(by_player),  # 檢查局數、重複局數、有重複的玩家數
             "players_single_training_id": single, "players_multiple_training_ids": len(by_player) - single,  # 對應單一或多位訓練玩家的人數
             "same_id_players": sum(1 for p, c in by_player.items() if p in c),  # id 與命中的訓練玩家相同的人數
-            "by_player": {p: dict(by_player[p]) for p in listed}, "players_not_listed": max(len(by_player) - MAX_PLAYERS_LISTED, 0)}  # 列出的明細與未列出的人數
+            "by_player": {p: dict(by_player[p]) for p in listed},  # 列出的明細與未列出的人數
+            "players_not_listed": max(len(by_player) - MAX_PLAYERS_LISTED, 0)}  # 超出列出上限而未列出的人數
 
 
 def duplicates_between(hashes_a, hashes_b):  # 找兩個檔案之間的重複棋局
@@ -69,7 +70,8 @@ def duplicates_within(hashes):  # 找同一個檔案內的重複棋局
     for k, h in hashes.items():  # 依雜湊分組
         if h is not None:  # 略過沒有雜湊的棋局
             groups.setdefault(h, []).append(k)  # 加入同一組
-    return [(ks[i], ks[j]) for ks in groups.values() if len(ks) > 1 for i in range(len(ks)) for j in range(i + 1, len(ks))]  # 每組內兩兩配對
+    return [(ks[i], ks[j]) for ks in groups.values() if len(ks) > 1  # 每組內兩兩配對
+        for i in range(len(ks)) for j in range(i + 1, len(ks))]  # 組內所有 i 小於 j 的組合
 
 
 # ---------------------------------------------------------------- 長度、合法性（檢查 4-5）
@@ -132,7 +134,8 @@ def opening_shift(q_moves, c_moves, k, n_null=20, seed=0, factor=SHIFT_FACTOR): 
     random candidate splits of the same size; flag = observed > factor * max(null)."""
     tq = [black_prefix(m, k) for m in q_moves]  # 題目棋局的黑棋前綴
     cand_prefixes = [black_prefix(m, k) for m in c_moves]  # 候選人棋局的黑棋前綴
-    out = {"k": int(k), "n_query": len(tq), "n_candidate": len(cand_prefixes), "observed": None, "null": [], "null_mean": None, "null_max": None,  # 先填入預設值
+    out = {"k": int(k), "n_query": len(tq), "n_candidate": len(cand_prefixes),  # 先填入預設值
+        "observed": None, "null": [], "null_mean": None, "null_max": None,  # 觀測值與虛無分布的欄位先留空
            "ratio_to_null_max": None, "flag": None}  # 資料不足時維持 None
     if not tq or len(cand_prefixes) < 2:  # 資料不足以比較
         return out  # 回傳預設值
@@ -141,7 +144,8 @@ def opening_shift(q_moves, c_moves, k, n_null=20, seed=0, factor=SHIFT_FACTOR): 
     rng = np.random.RandomState(seed)  # 固定種子的亂數
     for _ in range(n_null):  # 產生虛無分布
         perm = rng.permutation(len(cand_prefixes))  # 隨機打散候選棋局
-        out["null"].append(js_divergence(Counter(cand_prefixes[i] for i in perm[:nq]), Counter(cand_prefixes[i] for i in perm[nq:])))  # 候選棋局隨機分成 nq 局與其餘兩組，兩組之間的散度
+        out["null"].append(js_divergence(Counter(cand_prefixes[i] for i in perm[:nq]),  # 候選棋局隨機分成 nq 局與其餘兩組，兩組之間的散度
+                Counter(cand_prefixes[i] for i in perm[nq:])))  # 其餘候選棋局的前綴計數
     out["null_mean"], out["null_max"] = float(np.mean(out["null"])), float(np.max(out["null"]))  # 虛無分布的平均與最大值
     out["ratio_to_null_max"] = float(out["observed"] / out["null_max"]) if out["null_max"] > 0 else None  # 觀察值相對虛無最大值的倍數
     out["flag"] = bool(out["observed"] > factor * out["null_max"])  # 超過倍數門檻就標記為偏移
@@ -170,7 +174,8 @@ def self_identification(by_player, moves, feats, cfg, weights, seed=0, model_gam
                 break  # 停止出題
             q_rows.append((player_id, m, rest[:m]))  # 記下題目（擁有者、局數、棋局）
             rest = rest[m:]  # 移除用掉的棋局
-    out = {"n_candidates": len(model_keys), "n_skipped": skipped, "n_questions": len(q_rows), "model_games": int(model_games),  # 規模資訊
+    out = {"n_candidates": len(model_keys), "n_skipped": skipped,  # 規模資訊
+        "n_questions": len(q_rows), "model_games": int(model_games),  # 題數與建模用的棋局數
            "scores": None, "fusion_margin_quantiles": None, "candidates_misidentified": None}  # 結果欄位先填 None
     if not model_keys or not q_rows:  # 沒有候選人或沒有題目
         return out  # 回傳空結果
@@ -218,16 +223,20 @@ def top1_collisions(S_f, n_games, fraction=ONE_TO_ONE_FRACTION):  # 判斷題池
     n_games = np.asarray(n_games)  # 每題局數
     n_questions, n_candidates = fused_scores.shape  # 題數與候選人數
     if n_questions == 0:  # 沒有題目
-        return {"n_questions": 0, "n_candidates": int(n_candidates), "distinct_top1": 0, "expected_random": 0.0, "by_n": {}, "one_to_one_likely": None,  # 回傳空報告
+        return {"n_questions": 0, "n_candidates": int(n_candidates), "distinct_top1": 0,  # 回傳空報告
+            "expected_random": 0.0, "by_n": {}, "one_to_one_likely": None,  # 隨機期望、依局數統計與一人一題判斷留空
                 "confident_distinct": None, "one_to_one_likely_v2": None}  # 判斷欄位為 None
     t1 = np.argmax(fused_scores, axis=1)  # 每題的 Top-1
     distinct = len(set(t1.tolist()))  # 不同 Top-1 的數目
     return {"n_questions": int(n_questions), "n_candidates": int(n_candidates), "distinct_top1": int(distinct),  # 規模與不同 Top-1 數
-            "expected_random": float(n_candidates * (1 - (1 - 1 / n_candidates) ** n_questions)) if n_candidates > 0 else 0.0,  # 每題隨機抽人時的期望不同數
+            "expected_random": float(n_candidates * (1 - (1 - 1 / n_candidates) ** n_questions))  # 每題隨機抽人時的期望不同數
+            if n_candidates > 0 else 0.0,  # 沒有候選人時記為 0
             "by_n": {str(n): len(set(t1[n_games == n].tolist())) for n in sorted(set(n_games.tolist()))},  # 各局數的不同 Top-1 數
-            "one_to_one_likely": bool(distinct >= fraction * n_questions), "confident_distinct": (conf := confident_distinct(fused_scores)),  # 第一條規則與有把握一半的統計量
+            "one_to_one_likely": bool(distinct >= fraction * n_questions),  # 第一條規則與有把握一半的統計量
+            "confident_distinct": (conf := confident_distinct(fused_scores)),  # 有把握的題目中不同 Top-1 的比例，存入 conf
             # v2：87.5% 規則，或題目不多於候選人且較有把握的一半中 >= 95% 的 Top-1 互不相同（困難的區塊）
-            "one_to_one_likely_v2": bool(distinct >= fraction * n_questions or (n_questions <= n_candidates and conf >= CONFIDENT_DISTINCT))}  # 規則 v2 的判斷
+            "one_to_one_likely_v2": bool(distinct >= fraction * n_questions  # 規則 v2 的判斷
+                or (n_questions <= n_candidates and conf >= CONFIDENT_DISTINCT))}  # 或題數不超過候選人數且 conf 達門檻
 
 
 def num_games_counts(questions):  # 各宣告局數的題數（檢查 9）
@@ -249,5 +258,6 @@ def record_properties(sgfs, game_ids):  # 棋譜屬性與 game_id 的檢查（�
         sorted_flag = bool(all(a <= b for a, b in zip(vals, vals[1:])))  # 是否非遞減
     else:  # 非數字 id 依字串比較
         sorted_flag = bool(all(str(a) <= str(b) for a, b in zip(ids, ids[1:])))  # 是否依字串非遞減
-    return {"properties": dict(props), "game_id_examples": [str(g) for g in ids[:5]], "game_id_all_numeric": numeric, "game_id_sorted_in_file": sorted_flag,  # 屬性計數、例子、數字與排序旗標
+    return {"properties": dict(props), "game_id_examples": [str(g) for g in ids[:5]],  # 屬性計數、例子、數字與排序旗標
+        "game_id_all_numeric": numeric, "game_id_sorted_in_file": sorted_flag,  # game_id 是否全為數字、在檔內是否已排序
             "game_id_unique": bool(len(set(map(str, ids))) == len(ids)), "n_game_ids": len(ids)}  # 是否唯一與 id 數

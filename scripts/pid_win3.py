@@ -84,9 +84,11 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（W3 變體）
         def __init__(self):  # 建構子
             super().__init__()  # 初始化 nn.Module
             self.emb = nn.Embedding(6, 16)  # 六種格子狀態各一個 16 維嵌入
-            self.conv = nn.Sequential(nn.Conv2d(16, 48, 3, padding=1), nn.GELU(), nn.Conv2d(48, channels, 3, padding=1, stride=2), nn.GELU(),  # 三層卷積，第二層解析度減半
+            self.conv = nn.Sequential(nn.Conv2d(16, 48, 3, padding=1), nn.GELU(),  # 三層卷積，第二層解析度減半
+                nn.Conv2d(48, channels, 3, padding=1, stride=2), nn.GELU(),  # 第二層：stride 2 使解析度減半
                                       nn.Conv2d(channels, channels, 3, padding=1), nn.GELU())  # 第三層卷積
-            self.more = nn.ModuleList([nn.Sequential(nn.Conv2d(channels, channels, 3, padding=1), nn.GELU(), nn.Conv2d(channels, channels, 3, padding=1)) for _ in range(depth)])  # depth 個殘差塊，每塊兩層 3x3 卷積
+            self.more = nn.ModuleList([nn.Sequential(nn.Conv2d(channels, channels, 3, padding=1),  # depth 個殘差塊，每塊兩層 3x3 卷積
+                        nn.GELU(), nn.Conv2d(channels, channels, 3, padding=1)) for _ in range(depth)])  # 塊內的 GELU 與第二層卷積，共建 depth 個
             for m in self.more:  # 每個殘差塊
                 nn.init.zeros_(m[2].weight)  # 殘差塊第二層卷積的權重從零開始，起點為恆等
                 nn.init.zeros_(m[2].bias)  # 殘差塊第二層卷積的偏差也從零開始
@@ -173,7 +175,8 @@ def selftest():  # 自我檢查
     pos_tensor, mov_tensor = torch.as_tensor(pos), torch.as_tensor(mov)  # 轉成張量
     cells, ok, pcells, pok, ocells, ook = [x.numpy() for x in windows3(pos_tensor, mov_tensor, size, True, True)]  # 三個視窗都開
     c2, ok2, _a, p2, _q, pok2 = pid_win2.windows2(pos_tensor, mov_tensor, size, False, True)  # 對照：只開第二個視窗
-    same = int((cells != c2.numpy()).sum() + (ok != ok2.numpy()).sum() + (pcells != p2.numpy()).sum() + (pok != pok2.numpy()).sum())  # 與 windows2 不同的數量
+    same = int((cells != c2.numpy()).sum() + (ok != ok2.numpy()).sum()  # 與 windows2 不同的數量
+        + (pcells != p2.numpy()).sum() + (pok != pok2.numpy()).sum())  # 加上第二個視窗的格子與有效旗標差異數
     c1, ok1, a1, b1, d1, e1 = windows3(pos_tensor, mov_tensor, size)  # 變體都關
     assert a1 is None and b1 is None and d1 is None and e1 is None and int((c1.numpy() != cells).sum()) == 0  # 都關時只剩自己的視窗，且內容相同
     radius = size // 2  # 視窗半徑
@@ -197,14 +200,16 @@ def selftest():  # 自我檢查
                             want = 0  # 狀態 0
                         else:  # 有子
                             dd = (ply_idx + 1) - when[yy, xx]  # 這顆子是幾手前下的
-                            want = 4 if dd == 1 else 5 if dd == 2 else (1 if board[yy, xx] - 1 == mov[game_idx, ply_idx] else 2)  # 期望的狀態
+                            want = 4 if dd == 1 else 5 if dd == 2 else (1  # 期望的狀態
+                                if board[yy, xx] - 1 == mov[game_idx, ply_idx] else 2)  # 更早的子：與落子方同色為 1，否則為 2
                         bad["ocells"] += int(ocells[game_idx, ply_idx, i * size + j] != want)  # 狀態不一致
                         n_compared += 1  # 計數
             if has:  # 有落點才落子
                 y, x = divmod(int(pos[game_idx, ply_idx]), 19)  # 落點座標
                 board[y, x] = mov[game_idx, ply_idx] + 1  # 落子：記下該點的顏色加 1（不提子）
                 when[y, x] = ply_idx + 1  # 記下這一點落子的手數
-    print(f"windows3 against pid_win2.windows2: {same} differences; the third window against a plain replay: differing {bad} of {n_compared} cells")  # 回報視窗的比對結果
+    print(f"windows3 against pid_win2.windows2: {same} differences; the third window against a plain replay: differing "  # 回報視窗的比對結果
+        f"{bad} of {n_compared} cells")  # 訊息後半：不同的格數與比較的總格數
 
     class Toy(torch.nn.Module):  # 只含 wrap() 會用到的部分
         def __init__(self):  # 建構子
@@ -212,7 +217,8 @@ def selftest():  # 自我檢查
             self.gl = torch.nn.Linear(4, 32)  # wrap() 從這裡取網路寬度與裝置
 
     exit_code = 0 if same == 0 and not any(bad.values()) else 1  # 視窗比對的結果
-    for cfg in ({"size": 9, "ch": 64, "prev": 1, "own2": 1}, {"size": 9, "ch": 128, "prev": 1}, {"size": 9, "ch": 64, "prev": 1, "depth": 2}):  # 三種設定：第三個視窗、加寬、加深
+    for cfg in ({"size": 9, "ch": 64, "prev": 1, "own2": 1},  # 三種設定：第三個視窗、加寬、加深
+            {"size": 9, "ch": 128, "prev": 1}, {"size": 9, "ch": 64, "prev": 1, "depth": 2}):  # 加寬到 128 通道與加深 depth 2 的設定
         torch.manual_seed(0)  # 固定初始化
         net = wrap(Toy(), dict(cfg))  # 包裝玩具模組
         out = net.win(pos_tensor, mov_tensor)  # 起點的輸出
@@ -226,13 +232,16 @@ def selftest():  # 自我檢查
         net2 = wrap(Toy(), dict(cfg))  # 另一個同設定的網路
         net2.win.load_state_dict(net.win.state_dict())  # 載入第一個網路的狀態
         back = float((net2.win(pos_tensor, mov_tensor) - net.win(pos_tensor, mov_tensor)).abs().max())  # 讀回後的輸出差
-        print(f"cfg {net.win_cfg}: {sum(v.numel() for v in net.win.parameters())} parameters, output at the start {zero:g} (want 0), "  # 回報參數數與起點輸出
+        print(f"cfg {net.win_cfg}: {sum(v.numel() for v in net.win.parameters())} parameters, output at the start "  # 回報參數數與起點輸出
+            f"{zero:g} (want 0), "  # 訊息中段：起點輸出值（應為 0）
               f"parameters without gradient {nograd or 'none'}, reload difference {back:g}")  # 以及梯度與讀回的檢查
         exit_code |= int(zero != 0 or bool(nograd) or back != 0)  # 任一項不符就算失敗
     install()  # 載入程式走的路徑：以檢查點中存的 cfg 呼叫 pid_win.wrap()
     import pid_win  # 檢查分派結果
-    names = [type(pid_win.wrap(Toy(), dict(c)).win).__name__ for c in ({"size": 9, "ch": 64, "prev": 1, "own2": 1}, {"size": 9, "ch": 64, "prev": 1, "depth": 2},  # 四種設定各包裝一次
-                                                                    {"size": 9, "ch": 128, "age": 0, "prev": 1}, {"size": 9, "ch": 64})]  # 取得編碼器的類別名稱
+    names = [type(pid_win.wrap(Toy(), dict(c)).win).__name__  # 四種設定各包裝一次
+        for c in ({"size": 9, "ch": 64, "prev": 1, "own2": 1}, {"size": 9, "ch": 64, "prev": 1, "depth": 2},  # 前兩種設定：第三個視窗與加深
+                                                                    {"size": 9, "ch": 128, "age": 0, "prev": 1},  # 取得編碼器的類別名稱
+                                                                    {"size": 9, "ch": 64})]  # 第四種：只有原視窗的設定，結束清單
     print(f"dispatch after install(): {names} (want ['Win3', 'Win3', 'Win2', 'Win'])")  # 回報分派結果
     exit_code |= int(names != ["Win3", "Win3", "Win2", "Win"])  # 分派必須正確
     return exit_code  # 0 表示全部通過

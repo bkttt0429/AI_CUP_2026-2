@@ -16,7 +16,8 @@ import aicup_pid  # noqa: E402  匯入前須先設定 sys.path
 from aicup_pid import v2  # noqa: E402  提供訓練棋局清單
 from aicup_pid.paths import FOLDS_CSV  # noqa: E402  玩家分折表的位置
 
-games = v2.training_games(aicup_pid.TRAIN_DIR).merge(pd.read_csv(FOLDS_CSV, dtype={"player_id": str})[["player_id", "fold"]], on="player_id")  # 每一局訓練棋局附上擁有者所屬的折
+games = v2.training_games(aicup_pid.TRAIN_DIR).merge(  # 每一局訓練棋局附上擁有者所屬的折
+    pd.read_csv(FOLDS_CSV, dtype={"player_id": str})[["player_id", "fold"]], on="player_id")  # 以 player_id 併入玩家的折別表
 keys = set(games.game_key[games.fold == 0])  # 第 0 折玩家的棋局鍵
 assert not (set(games.game_key[games.fold != 0]) & keys), "a game listed under a fold-0 player and another player"  # 同一局不可同時列在第 0 折玩家與其他玩家之下
 tmp = Path(f"{sys.argv[1]}.{os.getpid()}.tmp")  # 每個行程各自的暫存檔

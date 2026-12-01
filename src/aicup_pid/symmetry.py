@@ -39,7 +39,8 @@ def transform_sgf(sgf, sym_index):  # 對整份棋譜套用一種對稱
         raise ValueError(f"symmetry index {sym_index} not in 0..7")  # 拒絕
     if sym_index == 0:  # 恆等變換
         return sgf  # 原樣回傳
-    return _PROP.sub(lambda m: m.group(1) + _VAL.sub(lambda v: "[" + _value(v.group(1), sym_index) + "]", m.group(2)), sgf)  # 逐一替換屬性中的每個座標
+    return _PROP.sub(lambda m: m.group(1) + _VAL.sub(lambda v: "[" + _value(v.group(1), sym_index) + "]", m.group(2)),  # 逐一替換屬性中的每個座標
+        sgf)  # 替換的對象：整份棋譜字串
 
 
 def sym_of(key, seed):  # 每局固定的對稱索引

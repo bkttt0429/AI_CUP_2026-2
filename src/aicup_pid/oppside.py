@@ -33,7 +33,8 @@ def nearest_z(cands, questions, sides):  # 每局題目棋對每位候選人的�
     for nets in sides:  # 逐一處理每一方（主體方或對手方）
         one_side = np.zeros_like(cos)  # 這一方各網路的餘弦和
         for one in nets:  # 逐個網路
-            one_side += unit(np.stack([one[k] for k in qkeys]).astype(np.float64)) @ unit(np.stack([one[k] for k in ckeys]).astype(np.float64)).T  # 這個網路的餘弦
+            one_side += (unit(np.stack([one[k] for k in qkeys]).astype(np.float64))  # 這個網路的餘弦
+                @ unit(np.stack([one[k] for k in ckeys]).astype(np.float64)).T)  # 乘上候選棋局單位向量的轉置
         cos += one_side / len(nets)  # 網路間取平均後，再把各方相加
     order = np.argsort(cidx, kind="stable")  # 依候選人排序參考棋局
     sorted_c = cidx[order]  # 排序後的候選人索引

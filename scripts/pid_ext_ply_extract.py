@@ -44,14 +44,19 @@ def main():  # 命令列進入點
     parser.add_argument("--part", type=int, default=200)  # 每個分段檔的局數
     parser.add_argument("--batch", type=int, default=256)  # 主幹網路的批次大小
     parser.add_argument("--limit", type=int, default=0, help="smoke run: only this many games")  # 煙霧測試的局數上限
-    parser.add_argument("--start", type=int, default=0, help="rows [start, stop) of the selection (applied before the shards), for a selection extracted in stages")  # 分階段抽取時的起始列
+    parser.add_argument("--start", type=int, default=0,  # 分階段抽取時的起始列
+        help="rows [start, stop) of the selection (applied before the shards), for a selection extracted in stages")  # 說明：先取選取檔的 [start, stop) 列再分片
     parser.add_argument("--stop", type=int, default=0)  # 分階段抽取時的結束列
-    parser.add_argument("--max-plies", type=int, default=T_MAX, help="store (and run the trunk on) only the first this many plies of a game (METHOD_NOTES 2.70; default 256)")  # 每局只存前幾手
-    parser.add_argument("--compress", action="store_true", help="write the parts deflate-compressed (np.load reads them the same; METHOD_NOTES 2.164)")  # 以壓縮格式寫分段檔
-    parser.add_argument("--light", action="store_true", help="no trunk: the parts hold the plies' points and movers only, GLQ is zero (the mean after de-quantisation). For games that only "  # 不跑主幹的輕量模式
+    parser.add_argument("--max-plies", type=int, default=T_MAX,  # 每局只存前幾手
+        help="store (and run the trunk on) only the first this many plies of a game (METHOD_NOTES 2.70; default 256)")  # 說明：只存、也只對前這麼多手跑主幹（預設 256）
+    parser.add_argument("--compress", action="store_true",  # 以壓縮格式寫分段檔
+        help="write the parts deflate-compressed (np.load reads them the same; METHOD_NOTES 2.164)")  # 說明：deflate 壓縮，np.load 的讀法不變
+    parser.add_argument("--light", action="store_true", help="no trunk: the parts hold the plies' points and movers "  # 不跑主幹的輕量模式
+        "only, GLQ is zero (the mean after de-quantisation). For games that only "  # 說明中段：只存落點與執色，GLQ 全為零
                                                          "networks reading the supervised features alone (--sup-only) will train on (METHOD_NOTES 2.126); no GPU is used")  # 給只讀有監督特徵的網路用
     parser.add_argument("--account-games", type=int, nargs=2, default=None, metavar=("FROM", "TO"),  # 只取每個帳號的第 FROM 到 TO-1 局
-                    help="only the games number FROM .. TO-1 of every account, in the selection's order (0 4: the first four of each; a later run with 4 8 adds the rest)")  # 例如 0 4 取每個帳號前四局，之後再以 4 8 補上其餘
+                    help="only the games number FROM .. TO-1 of every account, in the selection's order (0 4: the "  # 例如 0 4 取每個帳號前四局，之後再以 4 8 補上其餘
+                    "first four of each; a later run with 4 8 adds the rest)")  # 說明後半：之後再跑 4 8 補上其餘
     args = parser.parse_args()  # 解析參數
     start_time = time.time()  # 計時起點
     csv.field_size_limit(10 ** 9)  # 棋譜欄位很長，放寬 csv 的欄位上限
@@ -92,7 +97,8 @@ def main():  # 命令列進入點
                 continue  # 不寫檔
             if proj is None and not args.light:  # 第一次需要投影時
                 with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 只為了得知主幹的通道數與裝置
-                    trunk, _, _, _ = trunk_features(model, torch.as_tensor(done[0][1][:1]).cuda(), torch.as_tensor(done[0][2][:1]).cuda(), torch.as_tensor(done[0][4][:1]).cuda().long(), nrows)  # 對一個局面跑主幹
+                    trunk, _, _, _ = trunk_features(model, torch.as_tensor(done[0][1][:1]).cuda(),  # 對一個局面跑主幹
+                        torch.as_tensor(done[0][2][:1]).cuda(), torch.as_tensor(done[0][4][:1]).cuda().long(), nrows)  # 全域特徵、行棋方與中性詮釋資料列 nrows
                 proj = te.projections(trunk.shape[1], trunk.device)  # 與棋力 session 相同種子的隨機投影
             lens = np.array([len(d[3]) for d in done])  # 每局的手數
             pos, mover = np.concatenate([d[3] for d in done]), np.concatenate([d[4] for d in done])  # 所有手的落點與執色
@@ -105,16 +111,21 @@ def main():  # 命令列進入點
                     bins, globs, pos, mover = bins[keep], globs[keep], pos[keep], mover[keep]  # 先截掉不存的手，省下計算
                     keep = np.ones(len(pos), bool)  # 剩下的手全部保留
                 g, l = te.vectors(model, bins, globs, pos, mover, proj[0], proj[1], nrows, args.batch)  # 全盤池化與落點的 64 維向量
-                quantised_vecs = np.clip(np.rint((np.hstack([g, l])[keep].astype(np.float32) - feat_mean) / feat_std * QUANT_SCALE), -127, 127).astype(np.int8)  # 以 M90 的統計量化成 int8
+                quantised_vecs = np.clip(np.rint((np.hstack([g, l])[keep].astype(np.float32) - feat_mean)  # 以 M90 的統計量化成 int8
+                        / feat_std * QUANT_SCALE), -127, 127).astype(np.int8)  # 除以標準差、乘量化尺度並截到 ±127 後轉 int8
             subj = np.array([int(d[4][d[5]][0]) if d[5].any() else 0 for d in done], np.int8)  # 每局主體的執色（0 黑／1 白）
             tmp = path.with_name(path.name + ".tmp.npz")  # 先寫暫存檔
-            (np.savez_compressed if (args.light or args.compress) else np.savez)(tmp, key=np.array([d[0] for d in done]), LEN=np.minimum(lens, args.max_plies).astype(np.int16), SUBJ=subj, POS=pos[keep].astype(np.int16),  # 寫出與 M90 欄位相同的分段檔
+            (np.savez_compressed if (args.light or args.compress) else np.savez)(tmp,  # 寫出與 M90 欄位相同的分段檔
+                key=np.array([d[0] for d in done]), LEN=np.minimum(lens, args.max_plies).astype(np.int16),  # 棋局鍵與截到 max_plies 的手數
+                SUBJ=subj, POS=pos[keep].astype(np.int16),  # 主體執色與保留各手的落點
                                                            MOV=mover[keep].astype(np.int8), GLQ=quantised_vecs)  # 執色與量化後的主幹向量
             os.replace(tmp, path)  # 完整寫完才換成正式檔名
             plies += int(lens.sum())  # 累計手數
             if part_index % 20 == 0:  # 每 20 個分段回報一次
-                print(f"part {part_index + 1}/{(len(tasks) + args.part - 1) // args.part}: {plies} plies, {plies / (time.time() - loop_start_time):.0f} plies/s, skipped {skipped}", flush=True)  # 進度、速度與略過數
-        print(f"done: {len(tasks)} games, {plies} plies, skipped {skipped}, {(time.time() - start_time) / 60:.1f} min", flush=True)  # 總結
+                print(f"part {part_index + 1}/{(len(tasks) + args.part - 1) // args.part}: {plies} plies, "  # 進度、速度與略過數
+                    f"{plies / (time.time() - loop_start_time):.0f} plies/s, skipped {skipped}", flush=True)  # 訊息後半：每秒手數與略過的局數，立即輸出
+        print(f"done: {len(tasks)} games, {plies} plies, skipped {skipped}, {(time.time() - start_time) / 60:.1f} min",  # 總結
+            flush=True)  # 立即輸出，結束呼叫
     finally:  # 不論成功或失敗
         pool.close()  # 關閉行程池
         pool.join()  # 等待工作行程結束

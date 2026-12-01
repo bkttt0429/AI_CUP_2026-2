@@ -24,8 +24,10 @@ def main(argv=None):  # 命令列進入點
         any_[pool] += A[q] != B[q]  # 五個答案有任何一處不同
     for p in (a, b):  # 逐檔列出識別資訊
         print(f"{p.name}: {hashlib.md5(p.read_bytes()).hexdigest()[:12]}, {len(read(p))} questions")  # MD5 前 12 碼與題數
-    print("questions with a different Top-1: " + ", ".join(f"{k} {top1[k]}" for k in sorted(any_)) + f" (all {sum(top1.values())})")  # 各題池 Top-1 不同的題數與合計
-    print("questions with any different answer: " + ", ".join(f"{k} {any_[k]}" for k in sorted(any_)) + f" (all {sum(any_.values())})")  # 各題池任一答案不同的題數與合計
+    print("questions with a different Top-1: "  # 各題池 Top-1 不同的題數與合計
+        + ", ".join(f"{k} {top1[k]}" for k in sorted(any_)) + f" (all {sum(top1.values())})")  # 訊息後半：逐題池的題數與 top1 的總和
+    print("questions with any different answer: "  # 各題池任一答案不同的題數與合計
+        + ", ".join(f"{k} {any_[k]}" for k in sorted(any_)) + f" (all {sum(any_.values())})")  # 訊息後半：逐題池的題數與 any_ 的總和
 
 
 if __name__ == "__main__":  # 直接執行時

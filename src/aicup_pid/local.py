@@ -96,4 +96,5 @@ class LocalModel:  # 局部棋形的候選人模型
         return self.logp @ self._counts(games)  # [C, V] 表格乘以計數向量
 
     def state(self):  # 輸出可存成 JSON 的狀態
-        return {"alpha": self.alpha, "beta": self.beta, "start": self.start, "vocabulary": self.vocabulary, "players": list(self.players)}  # 參數、詞彙數與候選人
+        return {"alpha": self.alpha, "beta": self.beta, "start": self.start,  # 參數、詞彙數與候選人
+            "vocabulary": self.vocabulary, "players": list(self.players)}  # 詞彙數與候選人名單

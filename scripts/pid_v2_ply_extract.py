@@ -35,7 +35,8 @@ def original_tasks(tests_dir, per_candidate):  # --original：原題池候選人
     from collections import Counter  # 計算每位候選人已收的局數
     out = {}  # 鍵 → (棋譜, 'B')
     for tag in ("public", "private"):  # 兩個原題池
-        c = pd.read_csv(Path(tests_dir) / f"player_identification_candidates_{tag}.csv", dtype=str, keep_default_na=False)  # 原題池候選檔
+        c = pd.read_csv(Path(tests_dir) / f"player_identification_candidates_{tag}.csv",  # 原題池候選檔
+            dtype=str, keep_default_na=False)  # 全部當字串讀，空字串不轉成缺值
         seen = Counter()  # 每位候選人已收的局數
         for i, r in enumerate(c.itertuples()):  # 依檔案順序
             if seen[r.player_id] < per_candidate and check_game(r.sgf_content, "B")[0]:  # 這位候選人還沒收滿，且棋局可用
@@ -66,14 +67,17 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--nshards", type=int, default=1)  # 分片總數
     parser.add_argument("--part-size", type=int, default=200)  # 每個分段檔的局數
     parser.add_argument("--batch", type=int, default=512)  # 主幹推論的批次大小
-    parser.add_argument("--original", type=int, default=0, help="instead of the added pools: this many candidate games per candidate of the ORIGINAL pools (METHOD_NOTES 2.54)")  # 改抽原題池候選人的棋局：每人依檔案順序取這麼多局可用的局（0 = 不用）
-    parser.add_argument("--original-questions", action="store_true", help="instead of the added pools: the QUESTION games of the ORIGINAL pools (METHOD_NOTES 2.240)")  # 改抽原題池的題目棋局
+    parser.add_argument("--original", type=int, default=0, help="instead of the added pools: this many candidate games "  # 改抽原題池候選人的棋局：每人依檔案順序取這麼多局可用的局（0 = 不用）
+        "per candidate of the ORIGINAL pools (METHOD_NOTES 2.54)")  # 說明後半：原題池每位候選人取這麼多局
+    parser.add_argument("--original-questions", action="store_true",  # 改抽原題池的題目棋局
+        help="instead of the added pools: the QUESTION games of the ORIGINAL pools (METHOD_NOTES 2.240)")  # 說明：取代新增池（METHOD_NOTES 2.240）
     args = parser.parse_args(argv)  # 解析參數
     start_time = time.time()  # 計時起點
     out = Path(args.out)  # 輸出資料夾
     out.mkdir(parents=True, exist_ok=True)  # 不存在就建立
     assert not (args.original and args.original_questions)  # 兩種原題池模式不能同時用
-    tasks = original_question_tasks(args.tests_dir) if args.original_questions else original_tasks(args.tests_dir, args.original) if args.original else official2_tasks(args.tests_dir)  # 依模式取得要抽的棋局
+    tasks = original_question_tasks(args.tests_dir) if args.original_questions else original_tasks(args.tests_dir,  # 依模式取得要抽的棋局
+        args.original) if args.original else official2_tasks(args.tests_dir)  # --original 的局數；兩者都沒給時抽新增池
     mine = sorted(tasks)[args.shard::args.nshards]  # 本分片負責的局
     parts = [mine[i:i + args.part_size] for i in range(0, len(mine), args.part_size)]  # 切成固定局數的分段
     todo = [(k, p) for k, p in enumerate(parts) if not (out / f"ply_s{args.shard:03d}_p{k:04d}.npz").exists()]  # 已寫出的分段檔略過（續跑）
@@ -102,7 +106,8 @@ def main(argv=None):  # 命令列進入點
             mover = np.concatenate([d[4][:m] for d, m in zip(done, lens)])  # 行棋方
             if proj_g is None:  # 第一個分段：建立投影
                 with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 只為取得主幹的通道數
-                    trunk, _, _, _ = trunk_features(model, torch.as_tensor(bins[:1]).cuda(), torch.as_tensor(globs[:1]).cuda(), torch.as_tensor(mover[:1]).cuda().long(), rows)  # 用一個局面跑主幹
+                    trunk, _, _, _ = trunk_features(model, torch.as_tensor(bins[:1]).cuda(),  # 用一個局面跑主幹
+                        torch.as_tensor(globs[:1]).cuda(), torch.as_tensor(mover[:1]).cuda().long(), rows)  # 全域特徵、行棋方與詮釋資料列
                 proj_g, proj_l = te.projections(trunk.shape[1], trunk.device)  # 固定種子的隨機投影（與 pid_trunk_extract.py 相同）
             g, l = te.vectors(model, bins, globs, pos, mover, proj_g, proj_l, rows, args.batch)  # 每手投影後的全盤與落點向量
             start = 0  # 這局在逐手陣列中的起點
@@ -114,7 +119,8 @@ def main(argv=None):  # 命令列進入點
             tmp = path.with_name(path.name + ".tmp.npz")  # 先寫暫存檔
             np.savez(tmp, key=np.array([d[0] for d in done]), GL=trunk_vectors, POS=POS, MOV=MOV, LEN=LEN, SUBJ=SUBJ)  # 寫出這個分段檔
             os.replace(tmp, path)  # 原子換名：分段檔只會完整出現，續跑不會讀到寫一半的檔
-            print(f"part {part_index + 1}/{len(parts)}: {n_games} games, {int(sum(lens))} plies ({time.time() - start_time:.0f} s)", flush=True)  # 回報進度
+            print(f"part {part_index + 1}/{len(parts)}: {n_games} games, {int(sum(lens))} plies "  # 回報進度
+                f"({time.time() - start_time:.0f} s)", flush=True)  # 訊息後半：經過秒數，立即輸出
     finally:  # 不論成功或失敗
         pool.terminate()  # 結束重播行程
     return 0  # 成功

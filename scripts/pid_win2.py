@@ -44,13 +44,15 @@ def windows2(pos, mov, size, age=False, prev=False):  # 組出視窗、年齡與
     padded_width = 19 + 2 * radius  # 補邊後的盤面寬度
     d = torch.arange(size, device=dev)  # 視窗內的位移
     off = (d[:, None] * padded_width + d[None, :]).reshape(-1)  # 視窗各格相對其角落 (y - radius, x - radius) 的位移（補邊座標）
-    board = F.pad(state.reshape(n_games, n_plies, 19, 19), (radius, radius, radius, radius), value=3).reshape(n_games, n_plies, padded_width * padded_width)  # 四周補上「盤外」= 3
+    board = F.pad(state.reshape(n_games, n_plies, 19, 19), (radius, radius, radius, radius),  # 四周補上「盤外」= 3
+        value=3).reshape(n_games, n_plies, padded_width * padded_width)  # 補值 3 後再攤平成每手一列
     del state  # 釋放記憶體
     aboard = None  # 年齡盤面（沒開 age 時為 None）
     if age:  # 要年齡分段
         bounds = torch.tensor([1, 2, 4, 8, 16, 32, 64], device=dev)  # 八段的分界
         bucket = torch.where(ply > 0, torch.bucketize(now - ply, bounds) + 1, torch.zeros_like(ply)).to(torch.uint8)  # 有子處為 1..8，空點為 0
-        aboard = F.pad(bucket.reshape(n_games, n_plies, 19, 19), (radius, radius, radius, radius), value=0).reshape(n_games, n_plies, padded_width * padded_width)  # 盤外的年齡為 0
+        aboard = F.pad(bucket.reshape(n_games, n_plies, 19, 19), (radius, radius, radius, radius),  # 盤外的年齡為 0
+            value=0).reshape(n_games, n_plies, padded_width * padded_width)  # 補值 0 後再攤平成每手一列
         del bucket  # 釋放記憶體
     del ply  # 釋放記憶體
 
@@ -89,7 +91,8 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（W2 變體）
             if age:  # 有年齡
                 self.age = nn.Embedding(9, 16)  # 年齡 0..8 的嵌入
                 nn.init.zeros_(self.age.weight)  # 從零開始，不影響起點
-            self.conv = nn.Sequential(nn.Conv2d(16, 48, 3, padding=1), nn.GELU(), nn.Conv2d(48, channels, 3, padding=1, stride=2), nn.GELU(),  # 三層卷積，第二層解析度減半
+            self.conv = nn.Sequential(nn.Conv2d(16, 48, 3, padding=1), nn.GELU(),  # 三層卷積，第二層解析度減半
+                nn.Conv2d(48, channels, 3, padding=1, stride=2), nn.GELU(),  # 第二層：stride 2 使解析度減半
                                       nn.Conv2d(channels, channels, 3, padding=1), nn.GELU())  # 第三層卷積
             self.out = nn.Linear(2 * channels, net_width)  # 中心格與全視窗平均接起來，投影到網路寬度
             nn.init.zeros_(self.out.weight)  # 輸出層的權重從零開始，起點等於原網路
@@ -168,7 +171,8 @@ def selftest():  # 自我檢查
             has = pos[game_idx, ply_idx] < 361  # 這手有落點
             hasp = has and ply_idx > 0 and pos[game_idx, ply_idx - 1] < 361  # 這手與上一手都有落點
             bad["pok"] += int(pok[game_idx, ply_idx] != hasp)  # 第二個視窗的遮罩
-            for which, on, cy_cx in (("", has, pos[game_idx, ply_idx]), ("p", hasp, pos[game_idx, ply_idx - 1] if ply_idx > 0 else 0)):  # 自己的視窗與第二個視窗
+            for which, on, cy_cx in (("", has, pos[game_idx, ply_idx]),  # 自己的視窗與第二個視窗
+                    ("p", hasp, pos[game_idx, ply_idx - 1] if ply_idx > 0 else 0)):  # 第二個視窗：以上一手落點為中心，第一手時取 0
                 if not on:  # 這個視窗無效
                     continue  # 略過
                 y, x = divmod(int(cy_cx), 19)  # 視窗中心
@@ -182,7 +186,8 @@ def selftest():  # 自我檢查
                             want, wa = 0, 0  # 狀態 0、年齡 0
                         else:  # 有子
                             dd = (ply_idx + 1) - when[yy, xx]  # 這顆子是幾手前下的
-                            want = 4 if dd == 1 else 5 if dd == 2 else (1 if board[yy, xx] - 1 == mov[game_idx, ply_idx] else 2)  # 期望的狀態
+                            want = 4 if dd == 1 else 5 if dd == 2 else (1  # 期望的狀態
+                                if board[yy, xx] - 1 == mov[game_idx, ply_idx] else 2)  # 更早的子：與落子方同色為 1，否則為 2
                             wa = bucket(dd)  # 期望的年齡分段
                         bad[which + "cells"] += int(got_c[game_idx, ply_idx, win_row * size + win_col] != want)  # 狀態不一致
                         bad[which + "ages"] += int(got_a[game_idx, ply_idx, win_row * size + win_col] != wa)  # 年齡不一致
@@ -191,7 +196,8 @@ def selftest():  # 自我檢查
                 y, x = divmod(int(pos[game_idx, ply_idx]), 19)  # 落點座標
                 board[y, x] = mov[game_idx, ply_idx] + 1  # 落子：記下該點的顏色加 1（不提子）
                 when[y, x] = ply_idx + 1  # 記下這一點落子的手數
-    print(f"windows2 against a plain replay: differing {bad} of {n_compared} cells; against pid_win.windows: {same} differences; "  # 回報與單純重播、原視窗的差異
+    print(f"windows2 against a plain replay: differing {bad} of {n_compared} cells; against pid_win.windows: {same} "  # 回報與單純重播、原視窗的差異
+        f"differences; "  # 訊息中段：接在原視窗差異數之後的字樣
           f"age buckets seen {sorted(set(ages.reshape(-1).tolist()))}")  # 以及出現過的年齡分段
     return 0 if same == 0 and not any(bad.values()) else 1  # 全部一致時回傳 0
 

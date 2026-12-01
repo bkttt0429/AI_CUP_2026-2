@@ -12,7 +12,8 @@ import numpy as np  # 讀取 npz 與陣列運算
 
 from aicup_pid.style import StyleModel  # 沿用 aicup_pid.style 的風格 LDA 模型，改吃主幹列
 
-COLUMNS = {"all": np.arange(256), "mean": np.r_[0:64, 128:192], "pooled": np.arange(0, 128), "local": np.arange(128, 256)}  # trunk_feats 各選項對應的欄：全部 256 維、兩個平均 128、全盤池化 128、落點 128
+COLUMNS = {"all": np.arange(256), "mean": np.r_[0:64, 128:192],  # trunk_feats 各選項對應的欄：全部 256 維、兩個平均 128、全盤池化 128、落點 128
+    "pooled": np.arange(0, 128), "local": np.arange(128, 256)}  # 全盤池化取前 128 維，落點取後 128 維
 
 
 def load_store(*dirs):  # 讀入每局的主幹列
@@ -38,7 +39,8 @@ def rows_of(store, keys, cols):  # 取出指定棋局的主幹列
 def fit_trunk(cand_keys_by_player, store, cfg):  # 在候選人的主幹列上擬合風格模型
     """StyleModel on the candidates' trunk rows (cfg keys trunk_feats, trunk_shrink)."""
     cols = COLUMNS[cfg.get("trunk_feats", "all")]  # 依設定選欄位，預設全部 256 維
-    model = StyleModel(shrink=cfg.get("trunk_shrink", 0.1)).fit({p: rows_of(store, keys, cols) for p, keys in cand_keys_by_player.items()})  # 每位候選人一個平均，共用收縮後的共變異數
+    model = StyleModel(shrink=cfg.get("trunk_shrink", 0.1)).fit(  # 每位候選人一個平均，共用收縮後的共變異數
+        {p: rows_of(store, keys, cols) for p, keys in cand_keys_by_player.items()})  # 每位候選人各局的主幹列
     model.columns = cols  # 記下欄位，計分時用同一組
     return model  # 回傳擬合好的模型
 

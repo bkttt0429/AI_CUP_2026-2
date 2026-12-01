@@ -53,8 +53,10 @@ def seq_forward(self, gl, pos, mov, length, subj):  # 帶視窗輸入的序列�
     """與 m88_seqid.SeqID.forward 相同，只多了視窗向量 self.win(pos, mov) 一項；回傳每局主體方的單位向量。"""
     import torch  # 延後匯入，模組本身不依賴 torch
     B, T = pos.shape  # 批次大小與手數
-    x = (self.gl((gl.float() - self.mu) / self.sd) + self.pos(pos) + self.side((mov == subj[:, None]).long()) + self.col(mov)  # 主幹向量、落點、是否主體方、顏色的嵌入相加
-        + self.tpos(torch.arange(T, device=pos.device))[None] + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2)))  # 再加手序位置與兩種位移（對上一手、對自己上一手）的嵌入
+    x = (self.gl((gl.float() - self.mu) / self.sd) + self.pos(pos)  # 主幹向量、落點、是否主體方、顏色的嵌入相加
+        + self.side((mov == subj[:, None]).long()) + self.col(mov)  # 加上是否主體方與顏色的嵌入
+        + self.tpos(torch.arange(T, device=pos.device))[None]  # 再加手序位置與兩種位移（對上一手、對自己上一手）的嵌入
+        + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2)))  # 對上一手、對自己上一手的位移嵌入
     x = x + self.win(pos, mov).to(x.dtype)  # 加上視窗向量
     x = torch.cat([self.cls.expand(B, -1, -1), self.norm(x)], dim=1)  # 前面接上 [CLS]
     pad = torch.arange(T + 1, device=pos.device)[None] > length[:, None]  # 補齊遮罩：位置 0 是 [CLS]，超過局長的位置不參與注意力
@@ -87,7 +89,8 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（也是各變體的分派
         def __init__(self):  # 建構子
             super().__init__()  # 初始化 nn.Module
             self.emb = nn.Embedding(6, 16)  # 六種格子狀態各一個 16 維嵌入
-            self.conv = nn.Sequential(nn.Conv2d(16, 48, 3, padding=1), nn.GELU(), nn.Conv2d(48, channels, 3, padding=1, stride=2), nn.GELU(),  # 三層卷積，第二層解析度減半
+            self.conv = nn.Sequential(nn.Conv2d(16, 48, 3, padding=1), nn.GELU(),  # 三層卷積，第二層解析度減半
+                nn.Conv2d(48, channels, 3, padding=1, stride=2), nn.GELU(),  # 第二層：stride 2 使解析度減半
                                       nn.Conv2d(channels, channels, 3, padding=1), nn.GELU())  # 第三層卷積
             self.out = nn.Linear(2 * channels, D)  # 中心格與全視窗平均接起來，投影到網路寬度
             nn.init.zeros_(self.out.weight)  # 輸出層的權重從零開始，起點等於原網路
@@ -99,7 +102,8 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（也是各變體的分派
             with torch.no_grad():  # 組視窗不需要梯度
                 cells, ok = windows(pos, mov, self.size)  # 格子狀態與有落點的遮罩
             flat = ok.reshape(-1)  # 攤平成每手一個旗標
-            x = self.emb(cells.reshape(n_games * n_plies, -1)[flat]).reshape(-1, self.size, self.size, 16).permute(0, 3, 1, 2)  # 只編碼有落點的手，轉成 [N, 16, size, size]
+            x = self.emb(cells.reshape(n_games * n_plies, -1)[flat]).reshape(-1,  # 只編碼有落點的手，轉成 [N, 16, size, size]
+                self.size, self.size, 16).permute(0, 3, 1, 2)  # 還原成方形視窗並把通道移到第二維
             h = self.conv(x)  # 卷積特徵
             c = h.shape[-1] // 2  # 中心格的位置
             f = self.out(torch.cat([h[:, :, c, c], h.mean((2, 3))], 1))  # 中心格＋全視窗平均 → 網路寬度

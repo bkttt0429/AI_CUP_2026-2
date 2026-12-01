@@ -47,4 +47,5 @@ class OrientModel(LocalModel):  # 棋盤方向習慣的候選人模型
         return orient_tokens(game, self.depth, self.n_raw)  # 這一局的方向符記
 
     def state(self):  # 輸出可存成 JSON 的狀態
-        return {"alpha": self.alpha, "beta": self.beta, "depth": self.depth, "n_raw": self.n_raw, "players": list(self.players), "vocabulary": self.vocabulary}  # 參數、候選人與詞彙數
+        return {"alpha": self.alpha, "beta": self.beta, "depth": self.depth,  # 參數、候選人與詞彙數
+            "n_raw": self.n_raw, "players": list(self.players), "vocabulary": self.vocabulary}  # n_raw、候選人名單與詞彙數

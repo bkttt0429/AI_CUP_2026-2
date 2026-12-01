@@ -27,8 +27,10 @@ def main(argv=None):  # 命令列進入點
     ap.add_argument("--steps", type=int, default=3000)  # 訓練步數
     ap.add_argument("--support", type=int, default=10)  # 支撐集局數（同新增池候選人的 10 局）
     ap.add_argument("--tag", default="emb2")  # 輸出檔名前綴
-    ap.add_argument("--phase-dir", default=None, help="experiments/pid_v2_phase_rows.py output: train on the 640-dim rows with phase means (use --tag emb3)")  # 改用含階段平均的 640 維列
-    ap.add_argument("--seeds", nargs="+", type=int, default=[0], help="seed 0 keeps the plain file names; seed k > 0 writes <tag>_<name>_s<k>.pt")  # 要訓練的種子
+    ap.add_argument("--phase-dir", default=None,  # 改用含階段平均的 640 維列
+        help="experiments/pid_v2_phase_rows.py output: train on the 640-dim rows with phase means (use --tag emb3)")  # 說明：pid_v2_phase_rows.py 的輸出，搭配 --tag emb3
+    ap.add_argument("--seeds", nargs="+", type=int, default=[0],  # 要訓練的種子
+        help="seed 0 keeps the plain file names; seed k > 0 writes <tag>_<name>_s<k>.pt")  # 說明：種子 0 用原檔名，其餘種子加 _s<k>
     args = ap.parse_args(argv)  # 解析參數
     t0 = time.time()  # 計時起點
     rows = load_phase_rows(AICUP1, args.phase_dir) if args.phase_dir else load_side_rows(AICUP1)  # 讀取每局單方的列
@@ -36,17 +38,20 @@ def main(argv=None):  # 命令列進入點
     folds = pd.read_csv(FOLDS_CSV, dtype={"player_id": str})  # 玩家分折表
     g = games.merge(folds[["player_id", "fold"]], on="player_id")  # 每局標上玩家所屬的折
     g = g[g.game_key.isin(rows.keys())]  # 只留有列的棋局
-    print(f"{len(rows)} rows of {len(next(iter(rows.values())))} dims, {len(g)} games of {g.player_id.nunique()} players with a fold; colours {g.color.value_counts().to_dict()} ({time.time() - t0:.0f} s)", flush=True)  # 回報資料規模
+    print(f"{len(rows)} rows of {len(next(iter(rows.values())))} dims, {len(g)} games of {g.player_id.nunique()} "  # 回報資料規模
+        f"players with a fold; colours {g.color.value_counts().to_dict()} ({time.time() - t0:.0f} s)", flush=True)  # 訊息後半：有折別的玩家、顏色分布與秒數
     for name, fs in (("p12", (3, 4)), ("p34", (1, 2)), ("final", (1, 2, 3, 4))):  # 三個模型與各自的訓練折
         sub = g[g.fold.isin(fs)]  # 這個模型可用的棋局
         by = {p: np.stack([rows[k] for k in ks]) for p, ks in sub.groupby("player_id")["game_key"]}  # 每位玩家的列疊成矩陣
         for seed in args.seeds:  # 每個種子各訓練一次
-            m = PlayerEmbedding(steps=args.steps, support=args.support, query_sizes=(1, 2, 3, 5), p_aug=0.0, min_games=12, seed=seed)  # 新增池的幾何（題目 1／2／3／5 局）；不用對稱擴增；至少 12 局的玩家才參加訓練
+            m = PlayerEmbedding(steps=args.steps, support=args.support,  # 新增池的幾何（題目 1／2／3／5 局）；不用對稱擴增；至少 12 局的玩家才參加訓練
+                query_sizes=(1, 2, 3, 5), p_aug=0.0, min_games=12, seed=seed)  # 題目局數、不擴增、最少 12 局與種子
             t1 = time.time()  # 單一模型計時
             m.fit(by, None, log=None)  # 訓練嵌入（不提供對稱變換後的列）
             dest = Path(args.out_dir) / (f"{args.tag}_{name}.pt" if seed == 0 else f"{args.tag}_{name}_s{seed}.pt")  # 種子 0 用原檔名
             torch.save(m.state_dict(), dest)  # 存模型
-            print(f"{name} seed {seed}: folds {fs}, {m.players_trained} players, final loss {m.history[-1]['loss']:.3f}, {time.time() - t1:.0f} s -> {dest}", flush=True)  # 回報訓練結果
+            print(f"{name} seed {seed}: folds {fs}, {m.players_trained} players, final loss "  # 回報訓練結果
+                f"{m.history[-1]['loss']:.3f}, {time.time() - t1:.0f} s -> {dest}", flush=True)  # 訊息後半：最終損失、秒數與輸出檔
 
 
 if __name__ == "__main__":  # 直接執行時

@@ -73,7 +73,8 @@ def update():  # 重寫所有表格區塊
         if block_text(text) is None:  # 沒有標記區塊
             print(f"{name}: 找不到 {BEGIN} 標記，略過")  # 提示需要先放標記
             continue  # 換下一個檔
-        new = re.sub(re.escape(BEGIN) + r"\n.*?\n" + re.escape(END), lambda _: f"{BEGIN}\n{table}\n{END}", text, flags=re.DOTALL)  # 替換區塊內容
+        new = re.sub(re.escape(BEGIN) + r"\n.*?\n" + re.escape(END),  # 替換區塊內容
+            lambda _: f"{BEGIN}\n{table}\n{END}", text, flags=re.DOTALL)  # 換成新表格，DOTALL 讓區塊可跨行比對
         if new != text:  # 內容有變動才寫回
             path.write_text(new, "utf-8")  # 寫回檔案
             changed += 1  # 計數

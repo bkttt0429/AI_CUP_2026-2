@@ -9,7 +9,8 @@ from aicup_pid.paths import ROOT  # 本儲存庫的根目錄
 
 def _git(*args):  # 在本儲存庫執行一個 git 指令
     try:  # git 不存在或不在 checkout 中時不中止
-        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True, timeout=20).stdout.strip()  # 回傳去掉前後空白的輸出
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True,  # 回傳去掉前後空白的輸出
+            text=True, check=True, timeout=20).stdout.strip()  # 以文字模式執行，失敗即拋錯，限時 20 秒
     except (OSError, subprocess.SubprocessError):  # 執行失敗
         return None  # 以 None 表示無法取得
 

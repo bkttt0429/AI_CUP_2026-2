@@ -15,5 +15,6 @@ def paired_player_bootstrap(s_a, s_b, player_ids, n=2000, seed=42):  # 成對分
     for i in range(n):  # 重抽 n 次
         pick = rng.randint(0, len(players), len(players))  # 以放回方式抽玩家
         reps[i] = sums[pick].sum() / counts[pick].sum()  # 抽中玩家所有題目的平均差
-    return {"diff": float(score_diff.mean()), "ci95": [float(np.percentile(reps, 2.5)), float(np.percentile(reps, 97.5))],  # 平均差與 95% 信賴區間
+    return {"diff": float(score_diff.mean()), "ci95": [float(np.percentile(reps, 2.5)),  # 平均差與 95% 信賴區間
+            float(np.percentile(reps, 97.5))],  # 區間上界：重抽樣的 97.5 百分位
             "n_players": int(len(players)), "n_questions": int(len(score_diff))}  # 玩家數與題數
