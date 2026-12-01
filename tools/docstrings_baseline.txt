@@ -21,7 +21,7 @@ scripts/pid_ref_cv.py:<module>
 scripts/pid_seq_train_w.py:<module>
 scripts/pid_seq_train_w.py:_windows
 scripts/pid_seq_train_w.py:load_games
-
+scripts/pid_seq_train_w.py:main_fork
 scripts/pid_seq_train_w.py:train.rank_draw
 scripts/pid_seq_train_w.py:train.sup_in
 scripts/pid_seq_train_w2.py:<module>
