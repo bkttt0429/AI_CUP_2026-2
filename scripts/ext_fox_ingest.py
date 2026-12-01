@@ -41,20 +41,20 @@ def moves_of(raw):  # 取出 SGF 主線的落子序列
     return out  # 回傳落子清單
 
 
-def prefix_hash(mv, k):  # 開局前 k 手的對稱不變雜湊
-    """uint64 of the first k moves, the smallest over the eight symmetries; None for a shorter game or a pass inside."""
-    if len(mv) < k or any(p == 361 for _, p in mv[:k]):  # 不足 k 手或前段含虛手
+def prefix_hash(moves, prefix_len):  # 開局前 prefix_len 手的對稱不變雜湊
+    """uint64 of the first prefix_len moves, the smallest over the eight symmetries; None for a shorter game or a pass inside."""
+    if len(moves) < prefix_len or any(p == 361 for _, p in moves[:prefix_len]):  # 不足 prefix_len 手或前段含虛手
         return None  # 不參與比對
     best = None  # 目前最小的位元組序列
     for f in SYMS:  # 逐一套用八種對稱
-        b = bytes(v for c, p in mv[:k] for v in (c, *f(p // 19, p % 19)))  # 顏色與對稱後的座標排成位元組
+        b = bytes(v for c, p in moves[:prefix_len] for v in (c, *f(p // 19, p % 19)))  # 顏色與對稱後的座標排成位元組
         best = b if best is None or b < best else best  # 保留最小者，使結果與棋盤方向無關
     return int.from_bytes(hashlib.blake2b(best, digest_size=8).digest(), "little")  # 8 位元組雜湊轉成整數
 
 
-def rank_code(b):  # 段位文字轉成整數代碼
+def rank_code(raw_rank):  # 段位文字轉成整數代碼
     """Fox rank text -> int (kyu negative: 18k = -18 ... 1k = -1; dan 1-9; pro 10+; unknown 0)."""
-    s = b.decode("utf-8", "replace")  # 位元組轉文字，無法解碼的字元以替代字元表示
+    s = raw_rank.decode("utf-8", "replace")  # 位元組轉文字，無法解碼的字元以替代字元表示
     m = re.match(r"(\d+)\s*(级|級|k|K)", s)  # 級位的各種寫法
     if m:  # 是級位
         return -int(m.group(1))  # 級位記為負數

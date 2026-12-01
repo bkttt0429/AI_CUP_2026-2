@@ -33,10 +33,10 @@ def deltas(perm):  # 各位置的分數變化
     return np.array([*d, 0.0])  # 再加上 OUT 的 0
 
 
-def deficit_decompositions(score, n=N_PUBLIC, tol=TOL, max_wrong=12):  # 把總損失拆成各名次的答錯題數
+def deficit_decompositions(score, n_questions=N_PUBLIC, tol=TOL, max_wrong=12):  # 把總損失拆成各名次的答錯題數
     """Multisets (a, b, c, d, e) = numbers of wrong questions whose truth is at rank 2, 3, 4, 5, outside, whose total
-    loss matches n * (1 - score) within tol."""
-    loss = n * (1.0 - score)  # 以題為單位的總損失
+    loss matches n_questions * (1 - score) within tol."""
+    loss = n_questions * (1.0 - score)  # 以題為單位的總損失
     unit = 1.0 - DECAY[1:]  # 正解在第 2..5 名時每題的損失
     out = []  # 符合的組合
     for combo in itertools.product(range(max_wrong + 1), repeat=5):  # 列舉所有組合
@@ -52,9 +52,9 @@ MAX_OUT = 1  # 每組至多這麼多題「正解在五名之外」（0.98735 的
 BOUNDS = (5, 1, 2, 1, 1)  # 每組正解在第 2、3、4、5 名與五名之外的題數上限 = 0.98735 各種分解的逐項最大值
 
 
-def bounds_from_score(score, n=N_PUBLIC, tol=TOL, max_wrong=12):  # 由 Public 分數推出每組的上限
+def bounds_from_score(score, n_questions=N_PUBLIC, tol=TOL, max_wrong=12):  # 由 Public 分數推出每組的上限
     """Elementwise maximum over the loss decompositions: no group can hold more truths at a rank than the whole set."""
-    combos = deficit_decompositions(score, n, tol, max_wrong)  # 所有可能的損失分解
+    combos = deficit_decompositions(score, n_questions, tol, max_wrong)  # 所有可能的損失分解
     if not combos:  # 沒有任何分解
         raise ValueError("no decomposition of the loss: check the score")  # 分數可能有誤
     return tuple(max(c[i] for c in combos) for i in range(5))  # 逐項取最大值

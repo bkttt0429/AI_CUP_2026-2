@@ -46,22 +46,22 @@ from aicup_pid.trunkstyle import load_store  # noqa: E402  讀每局主幹列
 SIZES = (1, 2, 3)  # 擬題池的題目局數（沒有 5 局題）
 
 
-def per_question(F, truth):  # 每題的官方分數
-    rank = (F > F[np.arange(len(truth)), truth][:, None]).sum(1)  # 分數高於正解的候選人數（0 起算的名次）
+def per_question(scores, truth):  # 每題的官方分數
+    rank = (scores > scores[np.arange(len(truth)), truth][:, None]).sum(1)  # 分數高於正解的候選人數（0 起算的名次）
     return np.where(rank < 5, np.exp(-rank.astype(float)), 0.0)  # 前五名得 e^-名次，否則 0 分
 
 
-def mix(sc, n, sel=None):  # 各局數分數的平均（「mix」）
-    sel = np.ones(len(n), bool) if sel is None else sel  # 預設全部題目
-    return float(np.mean([sc[sel & (n == m)].mean() for m in SIZES]))  # 每種局數等權平均
+def mix(question_scores, question_sizes, sel=None):  # 各局數分數的平均（「mix」）
+    sel = np.ones(len(question_sizes), bool) if sel is None else sel  # 預設全部題目
+    return float(np.mean([question_scores[sel & (question_sizes == m)].mean() for m in SIZES]))  # 每種局數等權平均
 
 
-def boot_mix(d, n, cluster, B, rng):  # 成對差的 bootstrap 區間
-    """Bootstrap over clusters of the size-balanced mean of d."""
+def boot_mix(score_diff, question_sizes, cluster, n_boot, rng):  # 成對差的 bootstrap 區間
+    """Bootstrap over clusters of the size-balanced mean of score_diff."""
     ids, inv = np.unique(cluster, return_inverse=True)  # 群集編號與每題所屬的群集
-    num = np.stack([np.bincount(inv, weights=d * (n == m), minlength=len(ids)) for m in SIZES])  # [3, K] 各群集各局數的差之和
-    den = np.stack([np.bincount(inv, weights=(n == m).astype(float), minlength=len(ids)) for m in SIZES])  # 各群集各局數的題數
-    pick = rng.integers(0, len(ids), (B, len(ids)))  # B 次有放回地抽群集
+    num = np.stack([np.bincount(inv, weights=score_diff * (question_sizes == m), minlength=len(ids)) for m in SIZES])  # [3, K] 各群集各局數的差之和
+    den = np.stack([np.bincount(inv, weights=(question_sizes == m).astype(float), minlength=len(ids)) for m in SIZES])  # 各群集各局數的題數
+    pick = rng.integers(0, len(ids), (n_boot, len(ids)))  # n_boot 次有放回地抽群集
     bs = (num[:, pick].sum(2) / den[:, pick].sum(2)).mean(0)  # 每次抽樣的局數平衡平均
     return {"diff": float((num.sum(1) / den.sum(1)).mean()), "ci95": [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))]}  # 點估計與 95% 區間
 

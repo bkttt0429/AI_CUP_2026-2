@@ -79,14 +79,14 @@ def read_keys(path):  # 讀取 --keys 指定的訓練棋局鍵
     return [x.strip() for x in p.read_text().splitlines() if x.strip()]  # 文字檔：每行一個鍵，略過空行
 
 
-def aggregate(g, l, pos, lens):  # 逐手向量彙整成每局一列
+def aggregate(pooled_vecs, point_vecs, pos, lens):  # 逐手向量彙整成每局一列
     """[G, 256]: per game mean / std of the pooled and of the played-point vectors over its target plies."""
     out = np.zeros((len(lens), DIM), np.float32)  # 沒有目標手的局維持全零
     start = 0  # 這局在逐手陣列中的起點
     for i, n in enumerate(lens):  # 逐局處理
         if n:  # 這局有目標方的手
-            gi = g[start:start + n].astype(np.float32)  # 這局各手的全盤池化向量
-            li = l[start:start + n][pos[start:start + n] < te.PASS_POS].astype(np.float32)  # 落點向量，排除 pass
+            gi = pooled_vecs[start:start + n].astype(np.float32)  # 這局各手的全盤池化向量
+            li = point_vecs[start:start + n][pos[start:start + n] < te.PASS_POS].astype(np.float32)  # 落點向量，排除 pass
             out[i, 0:64], out[i, 64:128] = gi.mean(axis=0), gi.std(axis=0)  # 前 128 維：全盤向量的平均與標準差
             if len(li):  # 至少有一手不是 pass
                 out[i, 128:192], out[i, 192:256] = li.mean(axis=0), li.std(axis=0)  # 後 128 維：落點向量的平均與標準差
@@ -198,15 +198,15 @@ def policy_vectors(model, bins, globs, pos, mover, rows, batch):  # 探針 P：�
     return pooled_out, point_out, expected_out, policy_stats, bad  # 四個陣列與不合法數
 
 
-def aggregate_full(g, l, pos, lens):  # --full 的每局彙整
+def aggregate_full(pooled_vecs, point_vecs, pos, lens):  # --full 的每局彙整
     """[G, 4C]: per game mean / std of the unprojected pooled vectors and of the unprojected played-point vectors (as aggregate)."""
-    C = g.shape[1]  # 主幹通道數（384）
+    C = pooled_vecs.shape[1]  # 主幹通道數（384）
     out = np.zeros((len(lens), 4 * C), np.float32)  # 每局 4C 維
     start = 0  # 這局在逐手陣列中的起點
     for i, n in enumerate(lens):  # 逐局處理
         if n:  # 這局有目標方的手
-            gi = g[start:start + n]  # 全盤池化向量
-            li = l[start:start + n][pos[start:start + n] < te.PASS_POS]  # 落點向量，排除 pass
+            gi = pooled_vecs[start:start + n]  # 全盤池化向量
+            li = point_vecs[start:start + n][pos[start:start + n] < te.PASS_POS]  # 落點向量，排除 pass
             out[i, 0:C], out[i, C:2 * C] = gi.mean(axis=0), gi.std(axis=0)  # 全盤向量的平均與標準差
             if len(li):  # 至少有一手不是 pass
                 out[i, 2 * C:3 * C], out[i, 3 * C:4 * C] = li.mean(axis=0), li.std(axis=0)  # 落點向量的平均與標準差

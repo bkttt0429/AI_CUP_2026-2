@@ -105,10 +105,10 @@ def legality(sgfs, colour="B"):  # 棋譜合法性（檢查 5）
 
 # ---------------------------------------------------------------- 開局分布偏移（檢查 6）
 
-def black_prefix(moves, k):  # 黑棋開局前 k 手的座標序列
-    """Canonical coordinates of Black's first k moves among the first 2k plies (the opening model's token path)."""
-    cs, _ = canonical(moves, 2 * k)  # 以前 2k 手決定標準方向
-    return tuple(cs[i] for i, (c, *_) in enumerate(moves[:2 * k]) if c == "B")[:k]  # 取黑棋的座標，最多 k 手
+def black_prefix(moves, n_black_moves):  # 黑棋開局前 n_black_moves 手的座標序列
+    """Canonical coordinates of Black's first n_black_moves moves among the first 2 * n_black_moves plies (the opening model's token path)."""
+    cs, _ = canonical(moves, 2 * n_black_moves)  # 以前 2k 手決定標準方向
+    return tuple(cs[i] for i, (c, *_) in enumerate(moves[:2 * n_black_moves]) if c == "B")[:n_black_moves]  # 取黑棋的座標，最多 n_black_moves 手
 
 
 def js_divergence(count_p, count_q):  # 兩個分布的 JS 散度

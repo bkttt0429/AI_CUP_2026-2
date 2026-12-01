@@ -14,11 +14,11 @@ CHUNK = 20  # 每塊最多的局數（棋力模型的題目大小）
 RANK_COLUMNS = ["question_id", "num_games", *[f"sgf_{i}" for i in range(1, 21)], *[f"color_{i}" for i in range(1, 21)]]  # 棋力測試檔的欄位
 
 
-def chunk_slices(n, size=CHUNK):  # 把 n 局切成近乎等長的連續塊
-    """Index arrays of ceil(n / size) near-equal consecutive chunks (100 games -> 5 x 20, 45 -> 3 x 15)."""
-    if n <= 0:  # 沒有棋局
+def chunk_slices(n_games, size=CHUNK):  # 把 n_games 局切成近乎等長的連續塊
+    """Index arrays of ceil(n_games / size) near-equal consecutive chunks (100 games -> 5 x 20, 45 -> 3 x 15)."""
+    if n_games <= 0:  # 沒有棋局
         return []  # 沒有任何塊
-    return np.array_split(np.arange(n), -(-n // size))  # 塊數為 n / size 無條件進位
+    return np.array_split(np.arange(n_games), -(-n_games // size))  # 塊數為 n_games / size 無條件進位
 
 
 def rank_inputs(cands, prefix, size=CHUNK):  # 把候選人的棋局轉成棋力模型的題目格式

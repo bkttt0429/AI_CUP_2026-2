@@ -59,11 +59,11 @@ T = M.T_MAX  # 每局最多讀前 256 手
 PROTO_GAMES = 16  # 評估用原型：每位玩家最多取這麼多局訓練棋局（固定的選擇）
 
 
-def _windows(pool, fn, files, w):  # 分批讀取分段檔，限制同時等待的數量
-    """The parts in order, at most w of them waiting in this process at a time. With pool.imap the workers ran ahead of the copy
+def _windows(pool, reader, files, max_waiting):  # 分批讀取分段檔，限制同時等待的數量
+    """The parts in order, at most max_waiting of them waiting in this process at a time. With pool.imap the workers ran ahead of the copy
     into the big arrays and the waiting parts piled up: the processes of 2026-11-13 held 2.3 times the size of their arrays."""
-    for i in range(0, len(files), w):  # 每次取 w 個檔案
-        yield from pool.map(fn, files[i:i + w], chunksize=1)  # 這一批讀完才交出，避免讀好的分段檔在記憶體中堆積
+    for i in range(0, len(files), max_waiting):  # 每次取 max_waiting 個檔案
+        yield from pool.map(reader, files[i:i + max_waiting], chunksize=1)  # 這一批讀完才交出，避免讀好的分段檔在記憶體中堆積
 
 
 def _trim():  # 把已釋放的記憶體還給系統
@@ -221,51 +221,51 @@ def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None, share
     return dict(key=key, pid=pid, GL=trunk_vectors, POS=POS, MOV=MOV, LEN=LEN, SUBJ=SUBJ, fold=fold, second=second, sup_idx=sup_idx, SUP=SUPD, deep=deep)  # 全部棋局資料
 
 
-def draw_by_rank(pop, k, a, rng, strata):  # 從一個等級（或等級帶）抽 k 位玩家（三支訓練程式共用）
-    """從族群 pop 的某一等級（--rank-ep band 時含相鄰等級）不重複抽 k 位玩家，人數不足時往相鄰等級擴大。a、rng、strata 是呼叫端 main 內的同名變數（參數、亂數產生器、依等級分層的玩家）。"""
+def draw_by_rank(pop, n_draw, args, rng, strata):  # 從一個等級（或等級帶）抽 n_draw 位玩家（三支訓練程式共用）
+    """從族群 pop 的某一等級（--rank-ep band 時含相鄰等級）不重複抽 n_draw 位玩家，人數不足時往相鄰等級擴大。args、rng、strata 是呼叫端 train 內的同名變數（參數、亂數產生器、依等級分層的玩家）。"""
     ids, lv, share = strata[pop]  # 該族群的玩家、等級與比例
     c = rng.choice(len(share), p=share)  # 依玩家數比例抽一個等級
-    w = 0 if a.rank_ep == "class" else 1  # class 只取該等級；band 含兩側相鄰等級
-    while (np.abs(lv - c) <= w).sum() < k:  # 人數不足
+    w = 0 if args.rank_ep == "class" else 1  # class 只取該等級；band 含兩側相鄰等級
+    while (np.abs(lv - c) <= w).sum() < n_draw:  # 人數不足
         w += 1  # 擴大範圍
-    return rng.choice(ids[np.abs(lv - c) <= w], k, replace=False)  # 不重複抽 k 位
+    return rng.choice(ids[np.abs(lv - c) <= w], n_draw, replace=False)  # 不重複抽 n_draw 位
 
 
-def sup_input(rows_, gl_, G, args, dev, net, sup_idx, tb, pid_sup):  # 把有監督特徵放進批次輸入（三支訓練程式共用）
-    """回傳把有監督特徵寫進指定維度（--sup-dims）後的批次輸入；沒有這個選項時原樣回傳。G、args、dev、net、sup_idx、tb 是呼叫端 main 內的同名變數，pid_sup 是呼叫端模組匯入的有監督特徵工具（沒啟用時為 None）。"""
+def sup_input(rows_, gl_, games, args, dev, net, sup_idx, to_gpu, pid_sup):  # 把有監督特徵放進批次輸入（三支訓練程式共用）
+    """回傳把有監督特徵寫進指定維度（--sup-dims）後的批次輸入；沒有這個選項時原樣回傳。games、args、dev、net、sup_idx、to_gpu 是呼叫端 train 內的同名變數，pid_sup 是呼叫端模組匯入的有監督特徵工具（沒啟用時為 None）。"""
     import torch  # 延後匯入：本模組在匯入時不載入 torch
     if not args.sup_dims:  # 不放有監督特徵
         return gl_  # 原樣回傳
     si = sup_idx[rows_]  # 每局在特徵陣列中的列
-    z = torch.zeros(len(rows_), T, G["SUP"].shape[2], device=dev)  # 沒有特徵的局保持零（= 平均）
+    z = torch.zeros(len(rows_), T, games["SUP"].shape[2], device=dev)  # 沒有特徵的局保持零（= 平均）
     has = np.flatnonzero(si >= 0)  # 有特徵的局
     if len(has):  # 至少一局有特徵
-        z[torch.as_tensor(has, device=dev)] = tb(G["SUP"][si[has]]).float()  # 填入其特徵
+        z[torch.as_tensor(has, device=dev)] = to_gpu(games["SUP"][si[has]]).float()  # 填入其特徵
     return pid_sup.put(gl_.float(), z, net.mu, net.sd, args.sup_dims, args.sup_only)  # 依網路的標準化尺度寫入指定維度
 
 
-def embed_rows(model, rows, G, sup_in, tb):  # 計算多局的輸出向量（評估用，三支訓練程式共用）
-    """以評估模式分批算出 rows 各局的單位向量。G、sup_in、tb 是呼叫端 main 內的同名變數（棋局資料、有監督特徵的輸入函式、轉成 GPU 張量的函式）。"""
+def embed_rows(model, rows, games, sup_in, to_gpu):  # 計算多局的輸出向量（評估用，三支訓練程式共用）
+    """以評估模式分批算出 rows 各局的單位向量。games、sup_in、to_gpu 是呼叫端 train 內的同名變數（棋局資料、有監督特徵的輸入函式、轉成 GPU 張量的函式）。"""
     import torch  # 延後匯入：本模組在匯入時不載入 torch
     model.eval()  # 評估模式
     res = np.zeros((len(rows), M.D_OUT), np.float32)  # 輸出向量
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度、以 bf16 計算
         for i in range(0, len(rows), 1024):  # 每批 1024 局
             r = rows[i:i + 1024]  # 這一批的列
-            res[i:i + 1024] = model(sup_in(r, tb(G["GL"][r])), tb(G["POS"][r].astype(np.int64)), tb(G["MOV"][r].astype(np.int64)), tb(G["LEN"][r].astype(np.int64)), tb(G["SUBJ"][r].astype(np.int64))).float().cpu().numpy()  # 前向計算後存回 CPU
+            res[i:i + 1024] = model(sup_in(r, to_gpu(games["GL"][r])), to_gpu(games["POS"][r].astype(np.int64)), to_gpu(games["MOV"][r].astype(np.int64)), to_gpu(games["LEN"][r].astype(np.int64)), to_gpu(games["SUBJ"][r].astype(np.int64))).float().cpu().numpy()  # 前向計算後存回 CPU
     return res  # 每局一個單位向量
 
 
-def evaluate_unseen(model, step, label, C, embed, hk, log, owner, proto_rows, unseen):  # 留出棋局的辨識準確率（只當紀錄，三支訓練程式共用）
-    """以原型棋局的向量和當各玩家的原型，量留出棋局的 top-1／5／20（分看過與沒看過的玩家）並回傳這次評估的結果。model、step、label 以外的參數是呼叫端 main 內的同名變數。"""
+def evaluate_unseen(model, step, label, n_players, embed, heldout_rows, log, owner, proto_rows, unseen):  # 留出棋局的辨識準確率（只當紀錄，三支訓練程式共用）
+    """以原型棋局的向量和當各玩家的原型，量留出棋局的 top-1／5／20（分看過與沒看過的玩家）並回傳這次評估的結果。model、step、label 以外的參數都由呼叫端 train 傳入，是該函式內對應的變數。"""
     E = embed(model, proto_rows)  # 原型棋局的向量
-    Pm = np.zeros((C, M.D_OUT), np.float32)  # 每位玩家的原型
+    Pm = np.zeros((n_players, M.D_OUT), np.float32)  # 每位玩家的原型
     np.add.at(Pm, owner[proto_rows], E)  # 累加同玩家的向量
     has = np.linalg.norm(Pm, axis=1) > 0  # 有原型的玩家
     Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 正規化成單位向量
-    S = embed(model, hk) @ Pm.T  # 留出棋局對每位玩家的餘弦分數
+    S = embed(model, heldout_rows) @ Pm.T  # 留出棋局對每位玩家的餘弦分數
     S[:, ~has] = -9.0  # 沒有原型的玩家不可能被選中
-    r = (S > S[np.arange(len(hk)), owner[hk]][:, None]).sum(1)  # 真正玩家的名次（0 = 第一名）
+    r = (S > S[np.arange(len(heldout_rows)), owner[heldout_rows]][:, None]).sum(1)  # 真正玩家的名次（0 = 第一名）
     res = {"step": step, "state": label}  # 這次評估的結果
     for nm, s in (("seen", ~unseen), ("unseen", unseen)):  # 分看過與沒看過的玩家
         if s.any():  # 有這類棋局
@@ -473,10 +473,10 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
         np.add.at(tally, (owner[use], gi[use]), 1)  # 累計可用棋局
         player_group = tally.argmax(1)  # 玩家的群組：其訓練棋局最多歸檔的地方
 
-        def level(nm):  # 各族群內的強弱順序
-            if nm.startswith("x:"):  # 外部帳號的段位資料夾
-                return (-1 if nm.endswith("k") else 1) * int(nm[2:-1])  # 級為負、段為正
-            return ["D", "C", "B", "A", "1D", "2D", "3D", "4D", "5D", "6D"].index(nm)  # 競賽的等級由弱到強
+        def level(group_name):  # 各族群內的強弱順序
+            if group_name.startswith("x:"):  # 外部帳號的段位資料夾
+                return (-1 if group_name.endswith("k") else 1) * int(group_name[2:-1])  # 級為負、段為正
+            return ["D", "C", "B", "A", "1D", "2D", "3D", "4D", "5D", "6D"].index(group_name)  # 競賽的等級由弱到強
 
         strata = {}  # 族群 -> (玩家, 等級, 各等級的比例)
         for pop, ids in (("own", tp_own if args.ext_share is not None else train_players), ("ext", tp_ext)):  # 競賽玩家與外部帳號分開分層
@@ -486,9 +486,9 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
                 strata[pop] = (ids, lv, np.bincount(lv) / len(lv))  # 等級依玩家數比例抽取
                 log(f"rank episodes ({args.rank_ep}, share {args.rank_ep_share}): {pop} players by level " + ", ".join(f"{names[g]} {int((player_group[ids] == g).sum())}" for g in sorted(set(player_group[ids].tolist()), key=lambda g: level(names[g]))))  # 記錄各等級的玩家數
 
-    def rank_draw(pop, k):  # 從一個等級（或等級帶）抽 k 位玩家
-        """k players of one level (or band) of a population; widened to the nearest levels when the level is short."""
-        return draw_by_rank(pop, k, args, rng, strata)  # 本體在本檔的 draw_by_rank（重複函式合併後的共用版本）
+    def rank_draw(pop, n_draw):  # 從一個等級（或等級帶）抽 n_draw 位玩家
+        """n_draw players of one level (or band) of a population; widened to the nearest levels when the level is short."""
+        return draw_by_rank(pop, n_draw, args, rng, strata)  # 本體在本檔的 draw_by_rank（重複函式合併後的共用版本）
 
     rng = np.random.default_rng(990 + net_fold + 1000 * args.seed)  # 抽樣亂數，依網路與種子固定
     torch.manual_seed(990 + net_fold + 1000 * args.seed)  # 初始權重與 GPU 亂數的種子
@@ -589,12 +589,12 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
     cpu = lambda m: {k: x.detach().cpu().clone() for k, x in m.state_dict().items()}  # noqa: E731  網路狀態複製到 CPU
     meta = {"step": steps, "horizon": horizon, "drop": args.drop, "mask": args.mask, "ema": args.ema, "seed": args.seed, "net": net_fold, "players_trained": int(len(train_players)), "games": int(use.sum()), "all_folds": bool(args.all_folds), "ext_players": int(len(tp_ext)), "ext_share": args.ext_share, "ext_share_end": args.ext_share_end, "sym_aug": bool(args.sym_aug), "sym_game": bool(args.sym_game), "drop_open": args.drop_open, "drop_open_max": args.drop_open_max, "p_ep": int(players_per_ep), "rank_ep": args.rank_ep, "rank_ep_share": args.rank_ep_share, "bank": bool(args.bank), "bank_start": args.bank_start, "bank_topk": args.bank_topk, "bank_ema": bool(args.bank_ema), "bank_age": args.bank_age, "bank_ramp": args.bank_ramp, "win": args.win, "win_len": list(args.win_len), "margin": args.margin, "cls_loss": args.cls_loss, "cls_margin": args.cls_margin, "cls_scale": args.cls_scale, "cls_weight": args.cls_weight, "episode_loss": not args.no_episode_loss}  # 存進檢查點與訓練紀錄的設定
 
-    def write_ckpt(tag, at):  # 寫出檢查點
+    def write_ckpt(tag, at_step):  # 寫出檢查點
         for sfx, model, label in (("", net, "raw"), ("e", ema, "ema")):  # 原始權重與 EMA 權重各一個檔
             if args.ema_only and sfx == "":  # 只要 EMA 版
                 continue  # 跳過原始版
             sd_ = cpu(model)  # 一份複本，存在載入端認得的兩個名稱下（以前兩份獨立複本讓每個檔變兩倍大）
-            torch.save({"best_state": sd_, "net": sd_, "best": {**meta, "step": at, "state": label}, "step": at, "arch": arch, "win": win_cfg,  # 權重、設定、架構與視窗設定
+            torch.save({"best_state": sd_, "net": sd_, "best": {**meta, "step": at_step, "state": label}, "step": at_step, "arch": arch, "win": win_cfg,  # 權重、設定、架構與視窗設定
                         "sup": ({"dims": list(args.sup_dims), "only": bool(args.sup_only), "name": args.sup_name} if args.sup_dims else None)}, out / f"ckpt_{net_fold}_{tag}{sfx}{'_smoke' if args.smoke else ''}.pt")  # 有監督特徵的設定；寫到 ckpt_<網路>_<標記>[e].pt
 
     net.train()  # 訓練模式

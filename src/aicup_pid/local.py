@@ -19,11 +19,11 @@ MAX_D = 3  # 位移分類的上限
 PHASES = (60, 150)  # 階段的手數分界
 
 
-def displacement(a, b):  # 兩手之間的位移類別
-    """Class of the displacement from move a to move b ((x, y) tuples; b None -> NONE)."""
-    if b is None or a is None:  # 缺少任一手
+def displacement(this_move, prev_move):  # 兩手之間的位移類別
+    """Class of the displacement from move this_move to move prev_move ((x, y) tuples; prev_move None -> NONE)."""
+    if prev_move is None or this_move is None:  # 缺少任一手
         return NONE  # 視為沒有上一手
-    dx, dy = abs(a[0] - b[0]), abs(a[1] - b[1])  # 兩軸的距離
+    dx, dy = abs(this_move[0] - prev_move[0]), abs(this_move[1] - prev_move[1])  # 兩軸的距離
     hi, lo = max(dx, dy), min(dx, dy)  # 排序後與方向無關（對稱不變）
     if hi > MAX_D:  # 距離太遠
         return FAR  # 歸為遠距
@@ -34,8 +34,8 @@ def line_of(x, y):  # 第幾線
     return min(x, y, BOARD - 1 - x, BOARD - 1 - y, 4) + 1  # 到最近邊的距離加 1，5 以上都算 5（中央）
 
 
-def phase_of(t):  # 第 t 手所屬的階段
-    return 0 if t < PHASES[0] else 1 if t < PHASES[1] else 2  # 依手數分成三段
+def phase_of(ply):  # 第 ply 手所屬的階段
+    return 0 if ply < PHASES[0] else 1 if ply < PHASES[1] else 2  # 依手數分成三段
 
 
 def tokens(moves, start=12):  # 一局棋的局部棋形符記

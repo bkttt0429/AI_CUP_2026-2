@@ -85,12 +85,12 @@ def main():  # 驅動程式本體
                                           f"--output={task['log']}", f"--error={task['log']}", "bash", "-c", inner])  # 輸出與錯誤都寫到任務的紀錄檔
         log(f"start {name} on {node} (start {task['starts']}, id {fake}) -> {task['log']}")  # 回報啟動
 
-    def stop(t):  # 終止一個執行中的任務
-        t["proc"].terminate()  # 先送終止訊號
+    def stop(task):  # 終止一個執行中的任務
+        task["proc"].terminate()  # 先送終止訊號
         try:  # 等它自行結束
-            t["proc"].wait(120)  # 最多等 120 秒
+            task["proc"].wait(120)  # 最多等 120 秒
         except subprocess.TimeoutExpired:  # 逾時
-            t["proc"].kill()  # 強制結束
+            task["proc"].kill()  # 強制結束
 
     while True:  # 主迴圈
         now = time.time()  # 這一輪的時間

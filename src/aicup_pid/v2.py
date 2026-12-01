@@ -166,12 +166,12 @@ def official_pool(cand_path, q_path):  # 讀入一個官方新增池
     return cands, questions, qids, sgfs  # 回傳候選人、題目、題號與棋譜
 
 
-def candidate_holdout(cands, h, seed):  # 從候選人棋局切出留出局
-    """{player: [h held-out (key, colour)]}: the labelled pseudo-pool cut from an official pool's own candidates (METHOD_NOTES
-    2.41). Per candidate (sorted ids, games in file order) h games drawn without replacement, in the drawn order; the same
+def candidate_holdout(cands, n_holdout, seed):  # 從候選人棋局切出留出局
+    """{player: [n_holdout held-out (key, colour)]}: the labelled pseudo-pool cut from an official pool's own candidates (METHOD_NOTES
+    2.41). Per candidate (sorted ids, games in file order) n_holdout games drawn without replacement, in the drawn order; the same
     draw in scripts/pid_v2_seq_finetune.py --holdout (those games stay out of the fine-tune) and experiments/pid_v2_offsim.py."""
     rng = np.random.default_rng(4100 + seed)  # 固定種子，讓微調與擬題池評估抽到同一批局
-    return {p: [cands[p][i] for i in rng.permutation(len(cands[p]))[:h]] for p in sorted(cands)}  # 依編號順序逐人不放回抽 h 局，保留抽出順序
+    return {p: [cands[p][i] for i in rng.permutation(len(cands[p]))[:n_holdout]] for p in sorted(cands)}  # 依編號順序逐人不放回抽 n_holdout 局，保留抽出順序
 
 
 def original_sim(cand_csv, keys, seed, n_ref=10, sizes=(1, 1, 1, 2, 2, 3, 5)):  # 用原題池候選人切出模擬題池

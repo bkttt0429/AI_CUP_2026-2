@@ -127,8 +127,8 @@ def summarise(tops, truth, n_games):  # 彙整官方分數與輔助指標
     hit = np.array([y in t for t, y in zip(tops, truth)], dtype=float)  # 正解是否在前 5 名內
     rr = np.array([1.0 / (list(t).index(y) + 1) if y in t else 0.0 for t, y in zip(tops, truth)])  # 名次的倒數
 
-    def block(m):  # 一組題目的平均指標
-        return {"score": float(s[m].mean()), "top1": float(top1[m].mean()), "top5": float(hit[m].mean()), "mrr": float(rr[m].mean()), "n": int(m.sum())}  # 各指標在遮罩內取平均
+    def block(mask):  # 一組題目的平均指標
+        return {"score": float(s[mask].mean()), "top1": float(top1[mask].mean()), "top5": float(hit[mask].mean()), "mrr": float(rr[mask].mean()), "n": int(mask.sum())}  # 各指標在遮罩內取平均
 
     out = block(np.ones(len(s), dtype=bool))  # 全部題目
     out["by_n"] = {str(m): block(n_games == m) for m in sorted(set(n_games.tolist()))}  # 各局數分開統計

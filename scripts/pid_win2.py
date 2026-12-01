@@ -156,8 +156,8 @@ def selftest():  # 自我檢查
     assert a1 is None and p1 is None and q1 is None and r1 is None and int((c1.numpy() != c0).sum()) == 0  # 都關時必須等於原視窗
     radius = size // 2  # 視窗半徑
 
-    def bucket(d):  # 年齡分段的參考實作
-        return 1 + int(np.searchsorted([1, 2, 4, 8, 16, 32, 64], d, side="left"))  # 與 torch.bucketize 相同的分段
+    def bucket(stone_age):  # 年齡分段的參考實作
+        return 1 + int(np.searchsorted([1, 2, 4, 8, 16, 32, 64], stone_age, side="left"))  # 與 torch.bucketize 相同的分段
 
     bad = {"cells": 0, "ages": 0, "pcells": 0, "pages": 0, "pok": 0}  # 各項不一致的數量
     n_compared = 0  # 比對過的格數

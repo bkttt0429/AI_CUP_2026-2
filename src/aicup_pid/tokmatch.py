@@ -8,15 +8,15 @@ import torch  # 在 GPU 上計算相似度
 MAXTOK = 128  # 每局保留的己方手數（逐手分段檔存有 256 手）
 
 
-def game_tokens(GL, MOV, LEN, SUBJ):  # 取出主體自己的每一手作為符記
+def game_tokens(trunk_vectors, MOV, LEN, SUBJ):  # 取出主體自己的每一手作為符記
     """(tokens [n_tok, 128] float32 un-normalised, game index [n_tok], ply [n_tok]) of the subject's own moves."""
-    GL, MOV, LEN, SUBJ = (torch.as_tensor(np.asarray(x)) for x in (GL, MOV, LEN, SUBJ))  # 輸入可為 numpy 陣列，統一轉成張量
-    T = GL.shape[1]  # 每局儲存的手數上限
+    trunk_vectors, MOV, LEN, SUBJ = (torch.as_tensor(np.asarray(x)) for x in (trunk_vectors, MOV, LEN, SUBJ))  # 輸入可為 numpy 陣列，統一轉成張量
+    T = trunk_vectors.shape[1]  # 每局儲存的手數上限
     own = (MOV.long() == SUBJ.long()[:, None]) & (torch.arange(T)[None] < LEN.long()[:, None])  # 主體方下的、且在棋局長度內的手
     b, t = own.nonzero(as_tuple=True)  # 這些手的棋局索引與手數
     keep = own.cumsum(1)[b, t] <= MAXTOK  # 每局只留前 MAXTOK 手
     b, t = b[keep], t[keep]  # 套用上限
-    return GL[b, t].float(), b, t  # 回傳符記、棋局索引與手數
+    return trunk_vectors[b, t].float(), b, t  # 回傳符記、棋局索引與手數
 
 
 @torch.no_grad()  # 只做推論，不計算梯度

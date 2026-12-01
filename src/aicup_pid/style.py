@@ -70,8 +70,8 @@ def point_type(x, y):  # 開局點位類型
     return {(3, 3): "44", (2, 3): "34", (2, 2): "33", (2, 4): "35", (3, 4): "45"}.get((a, b), "other")  # 對應到點位名稱
 
 
-def _cheb(a, b):  # 切比雪夫距離
-    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))  # 兩軸距離取最大值
+def _cheb(point_a, point_b):  # 切比雪夫距離
+    return max(abs(point_a[0] - point_b[0]), abs(point_a[1] - point_b[1]))  # 兩軸距離取最大值
 
 
 def game_features(moves, early=30):  # 一局棋的風格特徵列

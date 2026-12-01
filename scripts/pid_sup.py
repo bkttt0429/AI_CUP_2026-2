@@ -118,13 +118,13 @@ def dense(sup, keys, max_plies=256, alloc=None):  # 依棋局鍵排成補齊的�
     return idx, D  # 回傳列索引與補齊陣列
 
 
-def put(gl, z, mu, sd, dims, only=False):  # 把有監督特徵寫進輸入維度
-    """gl [B, T, 128] and z [B, T, K] (torch tensors or numpy arrays of the same kind): the supervised features in the input
-    dimensions dims = (d0, d1), scaled so that the network's own standardisation ((x - mu) / sd) gives z back; with
+def put(trunk_batch, sup_features, net_mean, net_std, dims, only=False):  # 把有監督特徵寫進輸入維度
+    """trunk_batch [B, T, 128] and sup_features [B, T, K] (torch tensors or numpy arrays of the same kind): the supervised features in the input
+    dimensions dims = (d0, d1), scaled so that the network's own standardisation ((x - net_mean) / net_std) gives sup_features back; with
     only=True every other dimension is set to its mean (the network then sees nothing of the random projection)."""
     d0, d1 = dims  # 起訖維度
-    assert d1 - d0 == z.shape[-1], (dims, z.shape)  # 維度數須等於特徵數
+    assert d1 - d0 == sup_features.shape[-1], (dims, sup_features.shape)  # 維度數須等於特徵數
     if only:  # 只讓網路看有監督特徵
-        gl = gl * 0 + mu  # 全部維度設為平均（標準化後為零）
-    gl[..., d0:d1] = z * sd[d0:d1] + mu[d0:d1]  # 反標準化後寫入指定維度
-    return gl  # 回傳寫好的輸入（only=False 時是就地修改傳入的 gl）
+        trunk_batch = trunk_batch * 0 + net_mean  # 全部維度設為平均（標準化後為零）
+    trunk_batch[..., d0:d1] = sup_features * net_std[d0:d1] + net_mean[d0:d1]  # 反標準化後寫入指定維度
+    return trunk_batch  # 回傳寫好的輸入（only=False 時是就地修改傳入的 trunk_batch）

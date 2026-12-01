@@ -30,10 +30,10 @@ def sgf_of(codes):  # 落子代碼轉成競賽格式的棋譜文字
     return "(;SZ[19]HD[0]" + "".join(f";{'BW'[c // 512]}[{ABC[(c % 512) // 19]}{ABC[(c % 512) % 19]}]" for c in codes) + ")"  # 19 路、無讓子，逐手寫出顏色與座標
 
 
-def load(d):  # 讀一個資料夾的全部分段檔
+def load(folder):  # 讀一個資料夾的全部分段檔
     """One folder's parts as arrays in memory (an .npz re-reads an array at every access)."""
     Z = []  # 每個分段檔一個字典
-    for f in sorted(Path(d).glob("games_*.npz")):  # 依編號讀分段檔
+    for f in sorted(Path(folder).glob("games_*.npz")):  # 依編號讀分段檔
         with np.load(f) as z:  # 開啟分段檔
             Z.append({k: z[k] for k in ("pb", "pw", "ha", "len", "br", "wr", "year", "moves", "off", "key")})  # 一次讀入需要的欄位
     return Z  # 回傳分段檔清單

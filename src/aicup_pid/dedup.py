@@ -59,8 +59,8 @@ class TrainingIndex:  # 訓練集的重複查詢索引
     def __init__(self, meta, by_hash, seconds=0.0):  # 保存索引內容
         self.meta, self.by_hash, self.seconds = meta, by_hash, seconds  # 每局資訊、雜湊對照、建立耗時
 
-    def lookup(self, h):  # 查詢一個雜湊
-        return list(self.by_hash.get(h, ()))  # 雜湊相同的列號（沒有則為空清單）
+    def lookup(self, hash_value):  # 查詢一個雜湊
+        return list(self.by_hash.get(hash_value, ()))  # 雜湊相同的列號（沒有則為空清單）
 
     def black_lengths(self):  # 執黑棋局的長度
         """(n_moves, n_black) arrays of the Black games."""

@@ -31,15 +31,15 @@ sys.path[:0] = [str(AICUP1 / "src"), str(AICUP1 / "scripts/m_series"), str(REPO_
 import m88_seqid as m88  # noqa: E402  序列網路的定義（棋力 session 的 M88）
 
 
-def _exact(net, A):  # 精確視窗網路需要的顏色打包
-    """A for a network with the exact window (pid_winx.py, METHOD_NOTES 2.180): its colours carry the removal plies
-    (computed once per set of arrays). Any other network: A as it is."""
-    if A is None or not getattr(net, "win_exact", False):  # 沒有資料，或不是精確視窗網路
-        return A  # 原樣回傳
-    if "MOVX" not in A:  # 這組陣列還沒打包過
+def _exact(net, arrays):  # 精確視窗網路需要的顏色打包
+    """arrays for a network with the exact window (pid_winx.py, METHOD_NOTES 2.180): its colours carry the removal plies
+    (computed once per set of arrays). Any other network: arrays as it is."""
+    if arrays is None or not getattr(net, "win_exact", False):  # 沒有資料，或不是精確視窗網路
+        return arrays  # 原樣回傳
+    if "MOVX" not in arrays:  # 這組陣列還沒打包過
         import pid_winx  # 精確視窗的模組（已封存於 experiments/，要用精確視窗時兩個儲存庫都切到 tag pre-restructure-20261127）
-        A["MOVX"] = pid_winx.pack_mov(A["POS"], A["MOV"], A["LEN"])  # 把每手那顆子被提走的手數一併編進顏色值
-    return dict(A, MOV=A["MOVX"])  # 以打包後的顏色取代 MOV
+        arrays["MOVX"] = pid_winx.pack_mov(arrays["POS"], arrays["MOV"], arrays["LEN"])  # 把每手那顆子被提走的手數一併編進顏色值
+    return dict(arrays, MOV=arrays["MOVX"])  # 以打包後的顏色取代 MOV
 
 
 USE_DATA_PARALLEL = False  # --dp：微調的訓練前向傳遞分散到所有可見的 GPU（損失仍在 GPU 0）
@@ -64,15 +64,15 @@ def _training_forward(net):  # 訓練時用的前向傳遞物件
     return torch.nn.DataParallel(BF16Replica(net), device_ids=list(range(torch.cuda.device_count())))  # 分散到所有可見的 GPU
 
 
-def embed(net, A, idx, batch=1024):  # 算出一組棋局的向量
-    A = _exact(net, A)  # 精確視窗網路先打包顏色
+def embed(net, arrays, idx, batch=1024):  # 算出一組棋局的向量
+    arrays = _exact(net, arrays)  # 精確視窗網路先打包顏色
     net.eval()  # 推論模式（關閉 dropout）
     out = np.zeros((len(idx), m88.D_OUT), np.float32)  # 每局一個 128 維向量
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度、用 bf16
         for i in range(0, len(idx), batch):  # 分批計算
             r = idx[i:i + batch]  # 這一批的棋局索引
-            out[i:i + batch] = net(torch.as_tensor(A["GL"][r]).cuda(), torch.as_tensor(A["POS"][r].astype(np.int64)).cuda(), torch.as_tensor(A["MOV"][r].astype(np.int64)).cuda(),  # 逐手向量、落點與顏色
-                                   torch.as_tensor(A["LEN"][r].astype(np.int64)).cuda(), torch.as_tensor(A["SUBJ"][r].astype(np.int64)).cuda()).float().cpu().numpy()  # 長度與主體方顏色；結果取回 CPU
+            out[i:i + batch] = net(torch.as_tensor(arrays["GL"][r]).cuda(), torch.as_tensor(arrays["POS"][r].astype(np.int64)).cuda(), torch.as_tensor(arrays["MOV"][r].astype(np.int64)).cuda(),  # 逐手向量、落點與顏色
+                                   torch.as_tensor(arrays["LEN"][r].astype(np.int64)).cuda(), torch.as_tensor(arrays["SUBJ"][r].astype(np.int64)).cuda()).float().cpu().numpy()  # 長度與主體方顏色；結果取回 CPU
     net.train()  # 回到訓練模式
     return out  # 每局的向量
 

@@ -123,12 +123,12 @@ class PlayerEmbedding:  # 玩家嵌入：訓練、推論與存讀檔
                 "players_trained": self.players_trained, "d_in": getattr(self, "d_in", DIM)}  # 訓練玩家數與輸入維度
 
     @classmethod  # 類別方法：由存檔重建
-    def from_state(cls, st, device=None):  # 從 state_dict 載入模型
-        m = cls(**st["cfg"], device=device)  # 以存檔的設定建立物件
-        m.mu, m.sd, m.history, m.players_trained = st["mu"], st["sd"], st["history"], st["players_trained"]  # 還原標準化參數與紀錄
-        m.d_in = int(st.get("d_in", DIM))  # 舊檔沒有 d_in 時視為 256
-        m.net = EmbedNet(m.d_in, st["cfg"]["hidden"], st["cfg"]["d_out"], st["cfg"]["dropout"]).to(m.device)  # 建立相同結構的網路
-        m.net.load_state_dict(st["net"])  # 載入權重
+    def from_state(cls, state, device=None):  # 從 state_dict 載入模型
+        m = cls(**state["cfg"], device=device)  # 以存檔的設定建立物件
+        m.mu, m.sd, m.history, m.players_trained = state["mu"], state["sd"], state["history"], state["players_trained"]  # 還原標準化參數與紀錄
+        m.d_in = int(state.get("d_in", DIM))  # 舊檔沒有 d_in 時視為 256
+        m.net = EmbedNet(m.d_in, state["cfg"]["hidden"], state["cfg"]["d_out"], state["cfg"]["dropout"]).to(m.device)  # 建立相同結構的網路
+        m.net.load_state_dict(state["net"])  # 載入權重
         m.net.eval()  # 切換到評估模式
         return m  # 回傳模型
 

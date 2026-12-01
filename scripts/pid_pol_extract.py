@@ -46,12 +46,12 @@ PHASES = 4  # 全局加上三個階段
 N_STAT = 9  # 每個階段的統計量個數
 
 
-def game_rows(played_vecs, expected_vecs, policy_stats, pos, ts, lens):  # 由逐手的量算出每局的統計
+def game_rows(played_vecs, expected_vecs, policy_stats, pos, ply_numbers, lens):  # 由逐手的量算出每局的統計
     """pole [G, 2C], pold [G, C], pols [G, PHASES x N_STAT] (see the module docstring)."""
     channels = played_vecs.shape[1]  # 主幹的通道數
     pole, pold, pols = np.zeros((len(lens), 2 * channels), np.float32), np.zeros((len(lens), channels), np.float32), np.zeros((len(lens), PHASES * N_STAT), np.float32)  # 每局的三組輸出
     start = 0  # 目前這局在逐手陣列中的起點
-    for game_index, (ply_count, t) in enumerate(zip(lens, ts)):  # 逐局處理
+    for game_index, (ply_count, t) in enumerate(zip(lens, ply_numbers)):  # 逐局處理
         if ply_count:  # 這局有主體的手
             sl = slice(start, start + ply_count)  # 這局的手
             on = pos[sl] < te.PASS_POS  # 落在盤上（非虛手）的手

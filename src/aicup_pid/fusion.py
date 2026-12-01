@@ -8,19 +8,19 @@ import numpy as np  # 陣列運算
 import torch  # 以 L-BFGS 擬合權重
 
 
-def standardise(S):  # 逐列標準化分數
-    S = np.asarray(S, dtype=float)  # 輸入可為清單，統一成浮點陣列
-    mu = S.mean(axis=1, keepdims=True)  # 每列的平均
-    sd = S.std(axis=1, keepdims=True)  # 每列的標準差
+def standardise(scores):  # 逐列標準化分數
+    scores = np.asarray(scores, dtype=float)  # 輸入可為清單，統一成浮點陣列
+    mu = scores.mean(axis=1, keepdims=True)  # 每列的平均
+    sd = scores.std(axis=1, keepdims=True)  # 每列的標準差
     sd[sd < 1e-12] = 1.0  # 常數列不縮放，避免除以 0
-    return (S - mu) / sd  # 回傳標準化後的分數
+    return (scores - mu) / sd  # 回傳標準化後的分數
 
 
-def topk(S, k=5):  # 每題分數最高的 k 位候選人
-    """[Q, k] candidate indices with the highest scores, best first."""
-    S = np.asarray(S, dtype=float)  # 輸入可為清單，統一成浮點陣列
-    k = min(k, S.shape[1])  # 候選人不足 k 位時取全部
-    idx = np.argsort(-S, axis=1, kind="stable")[:, :k]  # 穩定排序，同分時保留原順序
+def topk(scores, top_k=5):  # 每題分數最高的 top_k 位候選人
+    """[Q, top_k] candidate indices with the highest scores, best first."""
+    scores = np.asarray(scores, dtype=float)  # 輸入可為清單，統一成浮點陣列
+    top_k = min(top_k, scores.shape[1])  # 候選人不足 top_k 位時取全部
+    idx = np.argsort(-scores, axis=1, kind="stable")[:, :top_k]  # 穩定排序，同分時保留原順序
     return idx  # 回傳索引
 
 

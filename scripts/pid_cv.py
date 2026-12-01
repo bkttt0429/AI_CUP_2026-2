@@ -67,11 +67,11 @@ def run_pool(games, folds_df, folds, args, cfg, log=print):  # 建一個模擬�
     return {"info": info, "players": opening.players, "questions": questions, "S": S, "truth": truth, "seconds": time.time() - start_time}  # 題池資訊、候選人順序、題目、分數與正解
 
 
-def evaluate(S, players, qs, truth):  # 由分數矩陣算出官方分數與逐題得分
-    idx = topk(S, pools.TOP_K)  # 每題分數最高的 5 位候選人索引
+def evaluate(score_matrix, players, questions, truth):  # 由分數矩陣算出官方分數與逐題得分
+    idx = topk(score_matrix, pools.TOP_K)  # 每題分數最高的 5 位候選人索引
     tops = [[players[j] for j in row] for row in idx]  # 換成玩家編號
     per_q = np.array([pools.question_score(t, players[y]) for t, y in zip(tops, truth)])  # 逐題的官方分數 e^-(r-1)
-    return pools.summarise(tops, [players[y] for y in truth], qs["n_games"].to_numpy()), per_q  # 彙總指標與逐題分數
+    return pools.summarise(tops, [players[y] for y in truth], questions["n_games"].to_numpy()), per_q  # 彙總指標與逐題分數
 
 
 def main(argv=None):  # 命令列進入點

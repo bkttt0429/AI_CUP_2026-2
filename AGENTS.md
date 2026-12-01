@@ -35,6 +35,7 @@
 - 新增函式前先搜尋 `src/aicup_pid/`、競賽二的 `src/aicup/` 和既有程式，能重用就重用。
 - 兩個競賽共用的邏輯放在競賽二的 `src/aicup/`；玩家辨識專用的放 `src/aicup_pid/`；`scripts/` 只放流程的進入點，`scripts/nano4/` 只放 Slurm 啟動腳本。不要從 `experiments/` 複製程式；要再用時搬回 `scripts/` 或 `src/`，並補上測試與註解。
 - 不留死碼、未使用的 import 或變數。
+- 變數與參數的名稱要說明它裝的是什麼。一兩個字元的名稱只留給推導式與 lambda 的變數、十行以內的區域變數和慣用符號（例如座標 `x`、`y`，`fit(X, y)` 的簽名）；這一條沒有自動檢查。
 - 最終流程原有的重複函式已合併成共用函式：三份序列網路訓練程式共用的部分（含訓練本體 `train`，另外兩支只留進入點）在 `scripts/pid_seq_train_w.py`、三個視窗模組共用的前向在 `scripts/pid_win.py`，其餘各檔只留一行轉呼叫或別名，行為不變。`tools/duplicates_baseline.txt` 目前是空的；不得再新增重複。
 
 ## 6. 每行程式碼都要有中文註解（強制）

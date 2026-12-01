@@ -16,30 +16,30 @@ _PROP = re.compile(r"(?<![A-Za-z])(AB|AW|AE|B|W)((?:\[[^\]]*\])+)")  # 帶座標
 _VAL = re.compile(r"\[([^\]]*)\]")  # 屬性中的單一值
 
 
-def transform_point(x, y, k):  # 一個點在第 k 種對稱下的座標
-    if k & 1:  # 第 0 位元：鏡射 x
+def transform_point(x, y, sym_index):  # 一個點在第 sym_index 種對稱下的座標
+    if sym_index & 1:  # 第 0 位元：鏡射 x
         x = BOARD - 1 - x  # 鏡射 x
-    if k & 2:  # 第 1 位元：鏡射 y
+    if sym_index & 2:  # 第 1 位元：鏡射 y
         y = BOARD - 1 - y  # 鏡射 y
-    if k & 4:  # 第 2 位元：交換 x 與 y
+    if sym_index & 4:  # 第 2 位元：交換 x 與 y
         x, y = y, x  # 交換兩軸
     return x, y  # 回傳新座標
 
 
-def _value(v, k):  # 轉換一個 SGF 座標值
-    if len(v) != 2 or v[0] not in LETTERS or v[1] not in LETTERS:  # 不是一般的棋盤座標
-        return v  # pass（"" 或 "tt"）或其他內容：保持不變
-    x, y = transform_point(LETTERS.index(v[0]), LETTERS.index(v[1]), k)  # 字母轉成數字後套用對稱
+def _value(sgf_value, sym_index):  # 轉換一個 SGF 座標值
+    if len(sgf_value) != 2 or sgf_value[0] not in LETTERS or sgf_value[1] not in LETTERS:  # 不是一般的棋盤座標
+        return sgf_value  # pass（"" 或 "tt"）或其他內容：保持不變
+    x, y = transform_point(LETTERS.index(sgf_value[0]), LETTERS.index(sgf_value[1]), sym_index)  # 字母轉成數字後套用對稱
     return LETTERS[x] + LETTERS[y]  # 換回 SGF 字母
 
 
-def transform_sgf(sgf, k):  # 對整份棋譜套用一種對稱
+def transform_sgf(sgf, sym_index):  # 對整份棋譜套用一種對稱
     """The record with the k-th board symmetry (0..7) applied to every B / W / AB / AW / AE coordinate."""
-    if not 0 <= k < 8:  # 對稱索引超出範圍
-        raise ValueError(f"symmetry index {k} not in 0..7")  # 拒絕
-    if k == 0:  # 恆等變換
+    if not 0 <= sym_index < 8:  # 對稱索引超出範圍
+        raise ValueError(f"symmetry index {sym_index} not in 0..7")  # 拒絕
+    if sym_index == 0:  # 恆等變換
         return sgf  # 原樣回傳
-    return _PROP.sub(lambda m: m.group(1) + _VAL.sub(lambda v: "[" + _value(v.group(1), k) + "]", m.group(2)), sgf)  # 逐一替換屬性中的每個座標
+    return _PROP.sub(lambda m: m.group(1) + _VAL.sub(lambda v: "[" + _value(v.group(1), sym_index) + "]", m.group(2)), sgf)  # 逐一替換屬性中的每個座標
 
 
 def sym_of(key, seed):  # 每局固定的對稱索引
