@@ -83,6 +83,7 @@ SHARED = ("GL", "POS", "MOV", "LEN", "SUBJ")  # 放在共享記憶體、各網�
 SHARED_ANON = False  # 由 main_fork 設定：大陣列放在匿名共享記憶體
 PRELOADED = None  # 由 main_fork 在每個 fork 出的訓練行程設定：父行程讀過一次的棋局
 _KEEP = []  # 保留匿名 mmap 物件的參照，避免被回收
+pid_sup = None  # 有監督特徵的工具模組；main 在 --sup-dims 時才匯入並綁到這個名稱
 
 
 def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None, share_dir=None, ext_second=None, sup_ply=None, sup_stats=None, ext_deep=None):  # 讀入全部訓練棋局
@@ -215,6 +216,59 @@ def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None, share
     if deep_keys:  # 有較深的挑選
         log(f"deeper selections: {int(deep.sum())} of the loaded games ({len(set(pid[deep].tolist()))} accounts)")  # 記錄其局數與帳號數
     return dict(key=key, pid=pid, GL=GL, POS=POS, MOV=MOV, LEN=LEN, SUBJ=SUBJ, fold=fold, second=second, sup_idx=sup_idx, SUP=SUPD, deep=deep)  # 全部棋局資料
+
+
+def draw_by_rank(pop, k, a, rng, strata):  # 從一個等級（或等級帶）抽 k 位玩家（三支訓練程式共用）
+    """從族群 pop 的某一等級（--rank-ep band 時含相鄰等級）不重複抽 k 位玩家，人數不足時往相鄰等級擴大。a、rng、strata 是呼叫端 main 內的同名變數（參數、亂數產生器、依等級分層的玩家）。"""
+    ids, lv, share = strata[pop]  # 該族群的玩家、等級與比例
+    c = rng.choice(len(share), p=share)  # 依玩家數比例抽一個等級
+    w = 0 if a.rank_ep == "class" else 1  # class 只取該等級；band 含兩側相鄰等級
+    while (np.abs(lv - c) <= w).sum() < k:  # 人數不足
+        w += 1  # 擴大範圍
+    return rng.choice(ids[np.abs(lv - c) <= w], k, replace=False)  # 不重複抽 k 位
+
+
+def sup_input(rows_, gl_, G, a, dev, net, sup_idx, tb, pid_sup):  # 把有監督特徵放進批次輸入（三支訓練程式共用）
+    """回傳把有監督特徵寫進指定維度（--sup-dims）後的批次輸入；沒有這個選項時原樣回傳。G、a、dev、net、sup_idx、tb 是呼叫端 main 內的同名變數，pid_sup 是呼叫端模組匯入的有監督特徵工具（沒啟用時為 None）。"""
+    import torch  # 延後匯入：本模組在匯入時不載入 torch
+    if not a.sup_dims:  # 不放有監督特徵
+        return gl_  # 原樣回傳
+    si = sup_idx[rows_]  # 每局在特徵陣列中的列
+    z = torch.zeros(len(rows_), T, G["SUP"].shape[2], device=dev)  # 沒有特徵的局保持零（= 平均）
+    has = np.flatnonzero(si >= 0)  # 有特徵的局
+    if len(has):  # 至少一局有特徵
+        z[torch.as_tensor(has, device=dev)] = tb(G["SUP"][si[has]]).float()  # 填入其特徵
+    return pid_sup.put(gl_.float(), z, net.mu, net.sd, a.sup_dims, a.sup_only)  # 依網路的標準化尺度寫入指定維度
+
+
+def embed_rows(model, rows, G, sup_in, tb):  # 計算多局的輸出向量（評估用，三支訓練程式共用）
+    """以評估模式分批算出 rows 各局的單位向量。G、sup_in、tb 是呼叫端 main 內的同名變數（棋局資料、有監督特徵的輸入函式、轉成 GPU 張量的函式）。"""
+    import torch  # 延後匯入：本模組在匯入時不載入 torch
+    model.eval()  # 評估模式
+    res = np.zeros((len(rows), M.D_OUT), np.float32)  # 輸出向量
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度、以 bf16 計算
+        for i in range(0, len(rows), 1024):  # 每批 1024 局
+            r = rows[i:i + 1024]  # 這一批的列
+            res[i:i + 1024] = model(sup_in(r, tb(G["GL"][r])), tb(G["POS"][r].astype(np.int64)), tb(G["MOV"][r].astype(np.int64)), tb(G["LEN"][r].astype(np.int64)), tb(G["SUBJ"][r].astype(np.int64))).float().cpu().numpy()  # 前向計算後存回 CPU
+    return res  # 每局一個單位向量
+
+
+def evaluate_unseen(model, step, label, C, embed, hk, log, owner, proto_rows, unseen):  # 留出棋局的辨識準確率（只當紀錄，三支訓練程式共用）
+    """以原型棋局的向量和當各玩家的原型，量留出棋局的 top-1／5／20（分看過與沒看過的玩家）並回傳這次評估的結果。model、step、label 以外的參數是呼叫端 main 內的同名變數。"""
+    E = embed(model, proto_rows)  # 原型棋局的向量
+    Pm = np.zeros((C, M.D_OUT), np.float32)  # 每位玩家的原型
+    np.add.at(Pm, owner[proto_rows], E)  # 累加同玩家的向量
+    has = np.linalg.norm(Pm, axis=1) > 0  # 有原型的玩家
+    Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 正規化成單位向量
+    S = embed(model, hk) @ Pm.T  # 留出棋局對每位玩家的餘弦分數
+    S[:, ~has] = -9.0  # 沒有原型的玩家不可能被選中
+    r = (S > S[np.arange(len(hk)), owner[hk]][:, None]).sum(1)  # 真正玩家的名次（0 = 第一名）
+    res = {"step": step, "state": label}  # 這次評估的結果
+    for nm, s in (("seen", ~unseen), ("unseen", unseen)):  # 分看過與沒看過的玩家
+        if s.any():  # 有這類棋局
+            res[nm] = {"n": int(s.sum()), "top1": float((r[s] == 0).mean()), "top5": float((r[s] < 5).mean()), "top20": float((r[s] < 20).mean())}  # 局數與前 1／5／20 名命中率
+    log(f"  step {step} [{label}]: held-out own games among {int(has.sum())} players: " + "; ".join(f"{k} ({x['n']}) top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}" for k, x in res.items() if isinstance(x, dict)))  # 記錄評估結果
+    return res  # 加入訓練歷程
 
 
 def main(argv=None):  # 訓練一個網路
@@ -423,12 +477,7 @@ def main(argv=None):  # 訓練一個網路
 
     def rank_draw(pop, k):  # 從一個等級（或等級帶）抽 k 位玩家
         """k players of one level (or band) of a population; widened to the nearest levels when the level is short."""
-        ids, lv, share = strata[pop]  # 該族群的玩家、等級與比例
-        c = rng.choice(len(share), p=share)  # 依玩家數比例抽一個等級
-        w = 0 if a.rank_ep == "class" else 1  # class 只取該等級；band 含兩側相鄰等級
-        while (np.abs(lv - c) <= w).sum() < k:  # 人數不足
-            w += 1  # 擴大範圍
-        return rng.choice(ids[np.abs(lv - c) <= w], k, replace=False)  # 不重複抽 k 位
+        return draw_by_rank(pop, k, a, rng, strata)  # 本體在本檔的 draw_by_rank（重複函式合併後的共用版本）
 
     rng = np.random.default_rng(990 + v + 1000 * a.seed)  # 抽樣亂數，依網路與種子固定
     torch.manual_seed(990 + v + 1000 * a.seed)  # 初始權重與 GPU 亂數的種子
@@ -491,23 +540,10 @@ def main(argv=None):  # 訓練一個網路
 
     def sup_in(rows_, gl_):  # 把有監督特徵放進批次輸入
         """The batch's input with the supervised features in their dimensions (--sup-dims); unchanged without the option."""
-        if not a.sup_dims:  # 不放有監督特徵
-            return gl_  # 原樣回傳
-        si = sup_idx[rows_]  # 每局在特徵陣列中的列
-        z = torch.zeros(len(rows_), T, G["SUP"].shape[2], device=dev)  # 沒有特徵的局保持零（= 平均）
-        has = np.flatnonzero(si >= 0)  # 有特徵的局
-        if len(has):  # 至少一局有特徵
-            z[torch.as_tensor(has, device=dev)] = tb(G["SUP"][si[has]]).float()  # 填入其特徵
-        return pid_sup.put(gl_.float(), z, net.mu, net.sd, a.sup_dims, a.sup_only)  # 依網路的標準化尺度寫入指定維度
+        return sup_input(rows_, gl_, G, a, dev, net, sup_idx, tb, pid_sup)  # 本體在本檔的 sup_input（重複函式合併後的共用版本）
 
     def embed(model, rows):  # 計算多局的輸出向量（評估用）
-        model.eval()  # 評估模式
-        res = np.zeros((len(rows), M.D_OUT), np.float32)  # 輸出向量
-        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度、以 bf16 計算
-            for i in range(0, len(rows), 1024):  # 每批 1024 局
-                r = rows[i:i + 1024]  # 這一批的列
-                res[i:i + 1024] = model(sup_in(r, tb(G["GL"][r])), tb(G["POS"][r].astype(np.int64)), tb(G["MOV"][r].astype(np.int64)), tb(G["LEN"][r].astype(np.int64)), tb(G["SUBJ"][r].astype(np.int64))).float().cpu().numpy()  # 前向計算後存回 CPU
-        return res  # 每局一個單位向量
+        return embed_rows(model, rows, G, sup_in, tb)  # 本體在本檔的 embed_rows（重複函式合併後的共用版本）
 
     # 評估集：折 v（沒看過的玩家）與訓練折（看過的玩家）的留出自有棋局；原型取自非留出棋局、第 0 折以外
     ev_ok = ~is_held & allowed & ~is_ext[owner]  # 留出紀錄以競賽玩家為圖庫
@@ -520,20 +556,7 @@ def main(argv=None):  # 訓練一個網路
     unseen = fold[hk] == v  # 屬於留出折 v 的是沒看過的玩家
 
     def evaluate(model, step, label):  # 留出棋局的辨識準確率（只當紀錄）
-        E = embed(model, proto_rows)  # 原型棋局的向量
-        Pm = np.zeros((C, M.D_OUT), np.float32)  # 每位玩家的原型
-        np.add.at(Pm, owner[proto_rows], E)  # 累加同玩家的向量
-        has = np.linalg.norm(Pm, axis=1) > 0  # 有原型的玩家
-        Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 正規化成單位向量
-        S = embed(model, hk) @ Pm.T  # 留出棋局對每位玩家的餘弦分數
-        S[:, ~has] = -9.0  # 沒有原型的玩家不可能被選中
-        r = (S > S[np.arange(len(hk)), owner[hk]][:, None]).sum(1)  # 真正玩家的名次（0 = 第一名）
-        res = {"step": step, "state": label}  # 這次評估的結果
-        for nm, s in (("seen", ~unseen), ("unseen", unseen)):  # 分看過與沒看過的玩家
-            if s.any():  # 有這類棋局
-                res[nm] = {"n": int(s.sum()), "top1": float((r[s] == 0).mean()), "top5": float((r[s] < 5).mean()), "top20": float((r[s] < 20).mean())}  # 局數與前 1／5／20 名命中率
-        log(f"  step {step} [{label}]: held-out own games among {int(has.sum())} players: " + "; ".join(f"{k} ({x['n']}) top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}" for k, x in res.items() if isinstance(x, dict)))  # 記錄評估結果
-        return res  # 加入訓練歷程
+        return evaluate_unseen(model, step, label, C, embed, hk, log, owner, proto_rows, unseen)  # 本體在本檔的 evaluate_unseen（重複函式合併後的共用版本）
 
     sym_tab = None  # 棋盤對稱的落點對照表
     if a.sym_aug:  # [8, 363]：每種棋盤對稱下各點的去處（361 = 虛手與 362 = 補齊不變）
@@ -698,14 +721,8 @@ def main(argv=None):  # 訓練一個網路
     return 0  # 成功
 
 
-def main_fork(argv):  # 一個工作內多個網路共用一份棋局
-    """Several networks of one job on ONE copy of the games (METHOD_NOTES 2.57).
-        pid_seq_train.py --fork <spec file> [--smoke] [--all-folds] [--ext-ply ...] [--ext-select ...]
-    The games are read once into anonymous shared memory, then one trainer is forked per line of the spec file:
-        <GPU id> <log file> <arguments of a normal run: --net v --tag t ...>
-    A trainer sets its GPU before CUDA starts and writes to its log. Why: on the shared nodes every private copy (95-180 GB)
-    is slow to allocate when the page cache is full, and eight copies run into the node's commit limit; /dev/shm is not
-    reliable (it was full of another user's files on 25a-hgpn069)."""
+def fork_networks(argv, main):  # 一個工作內多個網路共用一份棋局（三支訓練程式共用的 fork 驅動）
+    """棋局只讀一次放進匿名共享記憶體，再依 spec 檔的每一行 fork 一個訓練行程並呼叫 main（由呼叫端傳入各自的訓練函式）；任何一個失敗就回傳 1。共享旗標 SHARED_ANON 與預載資料 PRELOADED 是本模組的全域變數，另外兩支訓練程式的 main 也讀這裡的 PRELOADED。"""
     global SHARED_ANON, PRELOADED  # 要設定模組層級的旗標與預載資料
     import shlex  # 依 shell 規則切分 spec 檔的每一行
     ap = argparse.ArgumentParser()  # fork 模式自己的參數
@@ -754,6 +771,17 @@ def main_fork(argv):  # 一個工作內多個網路共用一份棋局
         log(f"trainer {pid} ({pids.pop(pid)}) {'done' if ok else 'FAILED'}")  # 記錄結果
         failed |= not ok  # 累計失敗
     return int(failed)  # 有任何失敗就回傳 1
+
+
+def main_fork(argv):  # 一個工作內多個網路共用一份棋局
+    """Several networks of one job on ONE copy of the games (METHOD_NOTES 2.57).
+        pid_seq_train.py --fork <spec file> [--smoke] [--all-folds] [--ext-ply ...] [--ext-select ...]
+    The games are read once into anonymous shared memory, then one trainer is forked per line of the spec file:
+        <GPU id> <log file> <arguments of a normal run: --net v --tag t ...>
+    A trainer sets its GPU before CUDA starts and writes to its log. Why: on the shared nodes every private copy (95-180 GB)
+    is slow to allocate when the page cache is full, and eight copies run into the node's commit limit; /dev/shm is not
+    reliable (it was full of another user's files on 25a-hgpn069)."""
+    return fork_networks(argv, main)  # 本體在本檔的 fork_networks（重複函式合併後的共用版本）
 
 
 if __name__ == "__main__":  # 直接執行時

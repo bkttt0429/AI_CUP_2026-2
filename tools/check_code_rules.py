@@ -222,7 +222,7 @@ def write_baselines(paths):  # 依目前狀態重寫兩個基準檔
     """產生 tools/duplicates_baseline.txt 與 tools/archive.sha256。"""
     dups = duplicate_groups([p for p in paths if in_scope(p)])  # 目前的重複群組
     lines = sorted(group_key(w) for w in dups.values())  # 轉成識別字串
-    header = "# 既有的重複函式（最終流程維持比賽時的程式，不重構）；新增的重複會讓檢查失敗\n"  # 檔案說明
+    header = "# 允許保留的既有重複函式（一行一組）；不在清單內的重複會讓檢查失敗\n"  # 檔案說明
     DUP_BASELINE.write_text(header + "".join(f"{k}\n" for k in lines), "utf-8")  # 寫入重複基準
     digests = archive_digest(paths)  # 封存區雜湊
     ARCHIVE_MANIFEST.write_text("".join(f"{h}  {p}\n" for p, h in sorted(digests.items())), "utf-8")  # 寫入封存清單
