@@ -77,55 +77,8 @@ def run_pool(games, folds_df, folds, ref_folds, args, cfg, log=print):  # 建一
             "by_player": by_player, "q_keys": q_keys, "seconds": time.time() - start_time}  # 以及後續成分（pid_embed_cv.py）需要的棋局清單
 
 
-def main(argv=None):  # 命令列進入點
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
-    parser.add_argument("--pools", nargs="+", default=["1,2", "3,4"],  # 兩組折對
-        help="exactly two fold pairs: each pool's references come from the other")  # 說明：恰好兩組，各題池的參考玩家取自另一組
-    parser.add_argument("--n-players", type=int, default=pools.N_CANDIDATES)  # 每個題池的候選人數
-    parser.add_argument("--cand-games", type=int, default=pools.CAND_GAMES)  # 每位候選人的棋局數
-    parser.add_argument("--seed", type=int, default=0)  # 抽題池與參考玩家的種子
-    parser.add_argument("--depth", type=int, default=12)  # 開局模型看的手數
-    parser.add_argument("--alpha", type=float, default=2.0)  # 開局與參考玩家模型向背景收縮的強度
-    parser.add_argument("--beta", type=float, default=5.0)  # 開局與參考玩家模型背景分布的平滑參數
-    parser.add_argument("--shrink", type=float, default=0.1)  # 風格模型共變異數的收縮係數
-    parser.add_argument("--local-alpha", type=float, default=2.0)  # 局部棋形模型的收縮強度
-    parser.add_argument("--local-beta", type=float, default=5.0)  # 局部棋形模型背景的平滑參數
-    parser.add_argument("--start", type=int, default=12)  # 局部棋形從第幾手開始計
-    parser.add_argument("--orient-alpha", type=float, default=2.0)  # 方向模型的收縮強度
-    parser.add_argument("--orient-beta", type=float, default=5.0)  # 方向模型背景的平滑參數
-    parser.add_argument("--orient-depth", type=int, default=12)  # 方向模型判斷對稱所看的手數
-    parser.add_argument("--orient-raw", type=int, default=1)  # 方向模型記錄原始座標的手數
-    parser.add_argument("--ref-min-black", type=int, default=30, help="a reference player needs this many Black games")  # 參考玩家至少要有的執黑局數
-    parser.add_argument("--ref-cap", type=int, default=40, help="games per reference player")  # 每位參考玩家使用的局數上限
-    parser.add_argument("--ref-orient-raw", type=int, default=2, help="raw moves in the reference orientation tokens")  # 參考玩家方向記號的原始座標手數
-    parser.add_argument("--workers", type=int, default=1)  # 解析棋譜的平行行程數
-    parser.add_argument("--order", choices=list(pools.ORDERS), default="shuffle")  # 玩家棋局的切分順序
-    parser.add_argument("--n-boot", type=int, default=2000)  # bootstrap 次數
-    parser.add_argument("--max-questions", type=int, default=0, help="smoke tests only")  # 煙霧測試用的題數上限
-    parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 玩家分折表
-    parser.add_argument("--out", required=True)  # 結果 JSON
-    parser.add_argument("--fusion-out", default=None,  # fusion3o_ref 權重的輸出檔
-        help="write the fusion3o_ref weights fitted on all pools (for predict_pid.py)")  # 說明：在全部題池擬合，供 predict_pid.py 使用
-    args = parser.parse_args(argv)  # 解析參數
-    start_time = time.time()  # 計時起點
-    cfg = {"depth": args.depth, "alpha": args.alpha, "beta": args.beta, "shrink": args.shrink,  # 成分模型的設定：開局、風格、局部棋形
-        "local_alpha": args.local_alpha, "local_beta": args.local_beta, "local_start": args.start,  # 局部棋形的 alpha、beta 與起始手
-           "orient_alpha": args.orient_alpha, "orient_beta": args.orient_beta,  # 方向
-           "orient_depth": args.orient_depth, "orient_raw": args.orient_raw,  # 方向成分的深度與 orient_raw
-           "ref_alpha": args.alpha, "ref_beta": args.beta, "ref_min_black": args.ref_min_black,  # 參考玩家（沿用開局的 alpha、beta）
-           "ref_cap": args.ref_cap, "ref_orient_raw": args.ref_orient_raw, "ref_seed": args.seed}  # 參考玩家的每人局數上限、方向設定與種子
-    try:  # 讀資料與建題池時的預期錯誤以結束碼 2 回報
-        specs = parse_pools(args.pools)  # 解析題池設定
-        if len(specs) != 2:  # 參考玩家要取自另一組，所以必須正好兩組
-            raise ValueError("give exactly two fold pairs")  # 否則中止
-        if any(0 in f for f in specs):  # 第 0 折不可當交叉驗證的題池
-            raise ValueError("fold 0 is kept for the final check; it is not a CV pool")  # 第 0 折保留給最後的檢查
-        folds_df = pd.read_csv(args.folds_csv, dtype={"player_id": str})  # 玩家分折表
-        games = pools.black_games(aicup_pid.TRAIN_DIR)  # 訓練集所有的執黑棋局
-        runs = [run_pool(games, folds_df, f, specs[1 - i], args, cfg) for i, f in enumerate(specs)]  # 每個題池的參考玩家取自另一組折對
-    except (FileNotFoundError, ValueError, KeyError) as e:  # 預期內的錯誤
-        print(e, file=sys.stderr)  # 印出原因
-        return 2  # 以結束碼 2 結束
+def evaluate_and_write_results(runs, args, cfg, start_time):  # 交叉評估各臂並寫出結果與融合文件
+    """main 的後半段：逐題池以另一題池擬合的權重評估五個成分與各融合，做事先指定與只回報的成對 bootstrap 比較，寫出結果 JSON，需要時再寫出在兩個題池上擬合的融合文件；沒有回傳值。"""
     arms = (*FIVE, *[name for name, _ in FUSIONS])  # 所有要評估的臂：五個成分與各融合
     results, per_q_all, pids_all, n_all = [], {c: [] for c in arms}, [], []  # 各題池結果、逐題分數、正解玩家、題目局數
     for i, pool_run in enumerate(runs):  # 逐題池評估
@@ -184,6 +137,58 @@ def main(argv=None):  # 命令列進入點
         Path(args.fusion_out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
         Path(args.fusion_out).write_text(to_json(doc, indent=1) + "\n")  # 寫出融合文件
         print(f"wrote {args.fusion_out}: weights {np.round(fus.w, 4).tolist()}")  # 回報權重
+
+
+def main(argv=None):  # 命令列進入點
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
+    parser.add_argument("--pools", nargs="+", default=["1,2", "3,4"],  # 兩組折對
+        help="exactly two fold pairs: each pool's references come from the other")  # 說明：恰好兩組，各題池的參考玩家取自另一組
+    parser.add_argument("--n-players", type=int, default=pools.N_CANDIDATES)  # 每個題池的候選人數
+    parser.add_argument("--cand-games", type=int, default=pools.CAND_GAMES)  # 每位候選人的棋局數
+    parser.add_argument("--seed", type=int, default=0)  # 抽題池與參考玩家的種子
+    parser.add_argument("--depth", type=int, default=12)  # 開局模型看的手數
+    parser.add_argument("--alpha", type=float, default=2.0)  # 開局與參考玩家模型向背景收縮的強度
+    parser.add_argument("--beta", type=float, default=5.0)  # 開局與參考玩家模型背景分布的平滑參數
+    parser.add_argument("--shrink", type=float, default=0.1)  # 風格模型共變異數的收縮係數
+    parser.add_argument("--local-alpha", type=float, default=2.0)  # 局部棋形模型的收縮強度
+    parser.add_argument("--local-beta", type=float, default=5.0)  # 局部棋形模型背景的平滑參數
+    parser.add_argument("--start", type=int, default=12)  # 局部棋形從第幾手開始計
+    parser.add_argument("--orient-alpha", type=float, default=2.0)  # 方向模型的收縮強度
+    parser.add_argument("--orient-beta", type=float, default=5.0)  # 方向模型背景的平滑參數
+    parser.add_argument("--orient-depth", type=int, default=12)  # 方向模型判斷對稱所看的手數
+    parser.add_argument("--orient-raw", type=int, default=1)  # 方向模型記錄原始座標的手數
+    parser.add_argument("--ref-min-black", type=int, default=30, help="a reference player needs this many Black games")  # 參考玩家至少要有的執黑局數
+    parser.add_argument("--ref-cap", type=int, default=40, help="games per reference player")  # 每位參考玩家使用的局數上限
+    parser.add_argument("--ref-orient-raw", type=int, default=2, help="raw moves in the reference orientation tokens")  # 參考玩家方向記號的原始座標手數
+    parser.add_argument("--workers", type=int, default=1)  # 解析棋譜的平行行程數
+    parser.add_argument("--order", choices=list(pools.ORDERS), default="shuffle")  # 玩家棋局的切分順序
+    parser.add_argument("--n-boot", type=int, default=2000)  # bootstrap 次數
+    parser.add_argument("--max-questions", type=int, default=0, help="smoke tests only")  # 煙霧測試用的題數上限
+    parser.add_argument("--folds-csv", default=str(FOLDS_CSV))  # 玩家分折表
+    parser.add_argument("--out", required=True)  # 結果 JSON
+    parser.add_argument("--fusion-out", default=None,  # fusion3o_ref 權重的輸出檔
+        help="write the fusion3o_ref weights fitted on all pools (for predict_pid.py)")  # 說明：在全部題池擬合，供 predict_pid.py 使用
+    args = parser.parse_args(argv)  # 解析參數
+    start_time = time.time()  # 計時起點
+    cfg = {"depth": args.depth, "alpha": args.alpha, "beta": args.beta, "shrink": args.shrink,  # 成分模型的設定：開局、風格、局部棋形
+        "local_alpha": args.local_alpha, "local_beta": args.local_beta, "local_start": args.start,  # 局部棋形的 alpha、beta 與起始手
+           "orient_alpha": args.orient_alpha, "orient_beta": args.orient_beta,  # 方向
+           "orient_depth": args.orient_depth, "orient_raw": args.orient_raw,  # 方向成分的深度與 orient_raw
+           "ref_alpha": args.alpha, "ref_beta": args.beta, "ref_min_black": args.ref_min_black,  # 參考玩家（沿用開局的 alpha、beta）
+           "ref_cap": args.ref_cap, "ref_orient_raw": args.ref_orient_raw, "ref_seed": args.seed}  # 參考玩家的每人局數上限、方向設定與種子
+    try:  # 讀資料與建題池時的預期錯誤以結束碼 2 回報
+        specs = parse_pools(args.pools)  # 解析題池設定
+        if len(specs) != 2:  # 參考玩家要取自另一組，所以必須正好兩組
+            raise ValueError("give exactly two fold pairs")  # 否則中止
+        if any(0 in f for f in specs):  # 第 0 折不可當交叉驗證的題池
+            raise ValueError("fold 0 is kept for the final check; it is not a CV pool")  # 第 0 折保留給最後的檢查
+        folds_df = pd.read_csv(args.folds_csv, dtype={"player_id": str})  # 玩家分折表
+        games = pools.black_games(aicup_pid.TRAIN_DIR)  # 訓練集所有的執黑棋局
+        runs = [run_pool(games, folds_df, f, specs[1 - i], args, cfg) for i, f in enumerate(specs)]  # 每個題池的參考玩家取自另一組折對
+    except (FileNotFoundError, ValueError, KeyError) as e:  # 預期內的錯誤
+        print(e, file=sys.stderr)  # 印出原因
+        return 2  # 以結束碼 2 結束
+    evaluate_and_write_results(runs, args, cfg, start_time)  # 評估、比較各臂後寫出結果檔
     return 0  # 正常結束
 
 

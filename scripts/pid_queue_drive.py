@@ -35,7 +35,8 @@ def log(msg):  # 印出帶時間的訊息
     print(f"{time.strftime('%H:%M:%S')} {msg}", flush=True)  # 立即輸出，方便即時追蹤
 
 
-def main():  # 驅動程式本體
+def parse_driver_args():  # 解析佇列驅動程式的命令列參數
+    """main 的第一段：定義佇列驅動程式的命令列選項並解析；回傳解析後的參數 args。"""
     ap = argparse.ArgumentParser()  # 命令列參數
     ap.add_argument("--dir", required=True)  # 任務佇列資料夾
     ap.add_argument("--idle-exit", type=float, default=30.0,  # 閒置多久後結束
@@ -43,6 +44,43 @@ def main():  # 驅動程式本體
     ap.add_argument("--poll", type=float, default=15.0)  # 輪詢間隔（秒）
     ap.add_argument("--dry-run", action="store_true")  # 不使用 srun 的測試模式
     args = ap.parse_args()  # 解析參數
+    return args  # 解析後的命令列參數
+
+
+def update_task_states(tasks, queue_dir, stop, now, args):  # 更新佇列中每個任務的狀態
+    """main 主迴圈的一段：逐一更新任務狀態，處理取消要求，並把已結束的步驟標成完成、失敗或回到等待重試；沒有回傳值。"""
+    for name, t in tasks.items():  # 更新每個任務的狀態
+        if (queue_dir / f"{name}.cancel").exists() and t["status"] in ("waiting", "running", "blocked"):  # 被要求取消
+            if t["status"] == "running":  # 正在執行
+                stop(t)  # 終止步驟
+                t["mins"] = (now - t["t0"]) / 60  # 記錄執行分鐘數
+            t["status"] = "cancelled"  # 標成已取消
+            log(f"cancelled {name}")  # 回報
+            continue  # 處理下一個
+        if t["status"] != "running":  # 只檢查執行中的任務
+            continue  # 其他略過
+        exit_code = t["proc"].poll()  # 檢查步驟是否結束
+        if exit_code is None:  # 還在執行
+            continue  # 下一個
+        t["mins"] = (now - t["t0"]) / 60  # 記錄執行分鐘數
+        if exit_code == 0:  # 成功
+            t["status"] = "done"  # 標成完成
+            log(f"done {name} on {t['node']} ({t['mins']:.0f} min)")  # 回報
+        else:  # 失敗
+            tail = "" if args.dry_run else subprocess.run(f"tail -n 4 {t['log']} | cut -c1-200",  # 取紀錄檔的最後 4 行
+                shell=True, capture_output=True, text=True).stdout.strip().replace("\n", " | ")  # 經 shell 執行，把換行改成直線分隔
+            if t["starts"] >= t["max_starts"]:  # 啟動次數已用完
+                t["status"] = "failed"  # 標成失敗
+                log(f"ALERT {name} failed (start {t['starts']} of {t['max_starts']}, on {t['node']}, "  # 發出警示
+                    f"{t['mins']:.0f} min, rc {exit_code}): {tail}")  # 訊息後半：分鐘數、結束碼與紀錄檔結尾
+            else:  # 還能重試
+                t["status"] = "waiting"  # 回到等待，之後盡量換到其他節點再啟動
+                log(f"{name} ended with an error on {t['node']} after {t['mins']:.0f} min (rc {exit_code}), will "  # 回報將重試
+                    f"start again: {tail}")  # 訊息後半：會再啟動，並附紀錄檔結尾
+
+
+def main():  # 驅動程式本體
+    args = parse_driver_args()  # 讀取命令列參數
     queue_dir = Path(args.dir)  # 佇列資料夾
     queue_dir.mkdir(parents=True, exist_ok=True)  # 不存在就建立
     job = os.environ.get("SLURM_JOB_ID", "local")  # 所在工作的編號
@@ -106,34 +144,7 @@ def main():  # 驅動程式本體
         scan()  # 接收新任務
         bad = set((queue_dir / "BAD_NODES").read_text().split()) if (queue_dir / "BAD_NODES").exists() else set()  # 不再分派的節點
         stopping = (queue_dir / "STOP").exists()  # 是否要求停止
-        for name, t in tasks.items():  # 更新每個任務的狀態
-            if (queue_dir / f"{name}.cancel").exists() and t["status"] in ("waiting", "running", "blocked"):  # 被要求取消
-                if t["status"] == "running":  # 正在執行
-                    stop(t)  # 終止步驟
-                    t["mins"] = (now - t["t0"]) / 60  # 記錄執行分鐘數
-                t["status"] = "cancelled"  # 標成已取消
-                log(f"cancelled {name}")  # 回報
-                continue  # 處理下一個
-            if t["status"] != "running":  # 只檢查執行中的任務
-                continue  # 其他略過
-            exit_code = t["proc"].poll()  # 檢查步驟是否結束
-            if exit_code is None:  # 還在執行
-                continue  # 下一個
-            t["mins"] = (now - t["t0"]) / 60  # 記錄執行分鐘數
-            if exit_code == 0:  # 成功
-                t["status"] = "done"  # 標成完成
-                log(f"done {name} on {t['node']} ({t['mins']:.0f} min)")  # 回報
-            else:  # 失敗
-                tail = "" if args.dry_run else subprocess.run(f"tail -n 4 {t['log']} | cut -c1-200",  # 取紀錄檔的最後 4 行
-                    shell=True, capture_output=True, text=True).stdout.strip().replace("\n", " | ")  # 經 shell 執行，把換行改成直線分隔
-                if t["starts"] >= t["max_starts"]:  # 啟動次數已用完
-                    t["status"] = "failed"  # 標成失敗
-                    log(f"ALERT {name} failed (start {t['starts']} of {t['max_starts']}, on {t['node']}, "  # 發出警示
-                        f"{t['mins']:.0f} min, rc {exit_code}): {tail}")  # 訊息後半：分鐘數、結束碼與紀錄檔結尾
-                else:  # 還能重試
-                    t["status"] = "waiting"  # 回到等待，之後盡量換到其他節點再啟動
-                    log(f"{name} ended with an error on {t['node']} after {t['mins']:.0f} min (rc {exit_code}), will "  # 回報將重試
-                        f"start again: {tail}")  # 訊息後半：會再啟動，並附紀錄檔結尾
+        update_task_states(tasks, queue_dir, stop, now, args)  # 這一輪先處理取消與已結束的任務
         for name, t in tasks.items():  # 前置任務永遠無法完成的任務
             if t["status"] == "waiting" and any(tasks[n]["status"] in ("failed", "cancelled", "blocked")  # 前置任務失敗、取消或被擋
                     for n in t["needs"] if n in tasks):  # 只檢查佇列裡存在的前置任務

@@ -40,6 +40,61 @@ from aicup_pid.fusion import Fusion, topk  # noqa: E402  融合與取前 k 名
 from aicup_pid.provenance import pid_environment  # noqa: E402  在報告中記錄執行環境
 
 
+def collect_question_games(questions, dropped, sgfs, q_keys):  # 檢查並登記每題可用的棋局
+    """predict_pool 的一段：逐題檢查題目的每一局，可用的棋譜存入 sgfs 並把鍵收進 q_keys，不能用的局連同原因記到 dropped；沒有回傳值。"""
+    for question in questions:  # 逐題處理
+        keys = []  # 這題可用的棋局
+        for game_idx, (sgf, colour) in enumerate(question["games"]):  # 題目中的每一局
+            ok, info = check_game(sgf, colour or "B")  # 檢查這局能否使用；未標顏色時以黑方檢查
+            if not ok:  # 不能用的局
+                dropped.append({"question_id": question["question_id"], "game": game_idx + 1, "error": info["error"]})  # 記下原因
+                continue  # 換下一局
+            key = f"q:{question['question_id']}:{game_idx}"  # 題目棋局的鍵
+            sgfs[key] = sgf  # 存棋譜
+            keys.append(key)  # 收進這一題
+        q_keys.append(keys)  # 這題的可用棋局
+
+
+def rank_and_build_rows(q_keys, questions, S_f, orig_keys, assign, log, opening):  # 決定配對並排出每題前五名
+    """predict_pool 的最後一段：依配對規則（整池或分 orig／added 區塊）決定是否做一對一配對並取前五名，再依原題序組成提交列，沒有可用棋局的題用備案；回傳配對報告 assign_rep、備案題清單 fallback 與提交列 rows。"""
+    n_games = np.array([q["declared_games"] for q, keys in zip(questions, q_keys) if keys], dtype=int)  # 每題宣告的局數
+    collisions = checks.top1_collisions(S_f, n_games)  # 第一名的重複程度（配對規則用）
+    if orig_keys is None:  # 整池一起決定是否配對
+        applied = assign == "on" or (assign == "auto" and bool(collisions["one_to_one_likely_v2"]))  # 強制配對，或 auto 時依規則第二版判斷
+        idx = assign_topk(S_f, pools.TOP_K) if applied else topk(S_f, pools.TOP_K)  # 配對後或直接取前五名
+        assign_rep = {"mode": assign, "applied": applied, "top1_collisions": collisions,  # 配對報告
+            **({k: v for k, v in assignment_report(S_f, idx).items() if k == "n_top1_changed"}  # 有配對時取出 Top-1 改變的題數
+                if applied else {"n_top1_changed": 0})}  # 未配對時改變數記為 0
+    else:  # 11-11 版（METHOD_NOTES 2.27）：原有題與新增題是同一批候選人上的兩組題
+        labels = np.array(["orig" if tuple(sgf for sgf, _c in q["games"]) in orig_keys  # 以棋局內容判斷每題屬於 orig 或 added
+                else "added" for q, keys in zip(questions, q_keys) if keys])  # 其餘標為 added，只看有可用棋局的題目
+        base, blocks, apply = topk(S_f, pools.TOP_K), {}, {}  # 不配對的前五名；各區塊的報告與決定
+        for b in sorted(set(labels.tolist())):  # 每個區塊
+            m = labels == b  # 該區塊的題目
+            col = checks.top1_collisions(S_f[m], n_games[m])  # 區塊內的統計量
+            apply[b] = assign == "on" or (assign == "auto" and bool(col["one_to_one_likely_v2"]))  # 區塊內是否配對
+            blocks[b] = {"applied": apply[b], "top1_collisions": col}  # 記錄
+        idx = assign_blocks(S_f, labels, apply, pools.TOP_K) if len(labels) else base  # 逐區塊配對
+        for b in blocks:  # 每個區塊
+            blocks[b]["n_top1_changed"] = int((idx[labels == b, 0] != base[labels == b, 0]).sum())  # 第一名被改的題數
+        applied = any(apply.values())  # 是否有任一區塊配對
+        assign_rep = {"mode": assign, "applied": applied, "top1_collisions": collisions,  # 配對報告
+            "n_top1_changed": int((idx[:, 0] != base[:, 0]).sum()) if len(labels) else 0, "blocks": blocks}  # Top-1 改變的題數與各區塊的報告
+        log("assignment by block: " + ", ".join(f"{b}: {'applied' if v['applied'] else 'not applied'} (distinct Top-1 "  # 每個區塊是否配對與統計量
+                f"{v['top1_collisions']['distinct_top1']}/{v['top1_collisions']['n_questions']}, "  # 訊息：不同 Top-1 數與該區塊題數
+                                                 f"changed {v['n_top1_changed']})" for b, v in blocks.items()),  # 以及改動的題數
+                                             flush=True)  # 立即輸出，結束呼叫
+    rows, j, fallback = [], 0, []  # 提交列；可用題的索引；備案題
+    for question, keys in zip(questions, q_keys):  # 依原順序逐題
+        if keys:  # 有可用的棋局
+            rows.append((question["question_id"], [opening.players[i] for i in idx[j]]))  # 寫出前五名的候選人編號
+            j += 1  # 下一個可用題
+        else:  # 沒有可用的棋局：取前五位候選人（記錄下來；這種題的分數靠運氣）
+            rows.append((question["question_id"], opening.players[:pools.TOP_K]))  # 備案的前五名
+            fallback.append(question["question_id"])  # 記錄
+    return assign_rep, fallback, rows  # 配對報告、備案題與提交列
+
+
 def predict_pool(cand_path, q_path, fus, cfg, workers, comps=COMPONENTS, assign="off", log=print,  # 預測一個題池的前五名
         ref_folds=(1, 2, 3, 4), trunk_dirs=(), emb_path=None, b3_dir=None, orig_keys=None):  # 參考折、主幹資料夾、嵌入模型、B3 資料夾與原有題的鍵
     """[(question_id, top5 ids)], report dict for one pool. orig_keys: the game tuples of an earlier release's questions; when given, the
@@ -52,17 +107,7 @@ def predict_pool(cand_path, q_path, fus, cfg, workers, comps=COMPONENTS, assign=
     for game_idx, r in enumerate(cands.itertuples()):  # 逐列處理候選棋局
         by_player.setdefault(r.player_id, []).append(f"c:{game_idx}:{r.game_id}")  # 歸到擁有者名下
     q_keys, dropped = [], []  # 每題可用棋局的鍵；被丟掉的棋局
-    for question in questions:  # 逐題處理
-        keys = []  # 這題可用的棋局
-        for game_idx, (sgf, colour) in enumerate(question["games"]):  # 題目中的每一局
-            ok, info = check_game(sgf, colour or "B")  # 檢查這局能否使用；未標顏色時以黑方檢查
-            if not ok:  # 不能用的局
-                dropped.append({"question_id": question["question_id"], "game": game_idx + 1, "error": info["error"]})  # 記下原因
-                continue  # 換下一局
-            key = f"q:{question['question_id']}:{game_idx}"  # 題目棋局的鍵
-            sgfs[key] = sgf  # 存棋譜
-            keys.append(key)  # 收進這一題
-        q_keys.append(keys)  # 這題的可用棋局
+    collect_question_games(questions, dropped, sgfs, q_keys)  # 篩出每題可用的棋局並記下丟掉的
     log(f"{Path(cand_path).name}: {len(by_player)} candidates, {len(cands)} games; {Path(q_path).name}: "  # 回報候選人與題目的規模
         f"{len(questions)} questions, "  # 訊息中段：題目數
         f"{sum(len(k) for k in q_keys)} games ({len(dropped)} dropped)", flush=True)  # 以及題目棋局與丟掉的局數
@@ -124,41 +169,7 @@ def predict_pool(cand_path, q_path, fus, cfg, workers, comps=COMPONENTS, assign=
         b3_info = {k: (len(v) if isinstance(v, list) else v) for k, v in b3_info.items()}  # 清單只記長度
         log(f"b3 component ({b3_dir}/{prefix}): {b3_info}", flush=True)  # 回報
     S_f = fus.scores([comp_scores[c] for c in comps]) if usable else np.zeros((0, len(opening.players)))  # 融合後的分數
-    n_games = np.array([q["declared_games"] for q, keys in zip(questions, q_keys) if keys], dtype=int)  # 每題宣告的局數
-    collisions = checks.top1_collisions(S_f, n_games)  # 第一名的重複程度（配對規則用）
-    if orig_keys is None:  # 整池一起決定是否配對
-        applied = assign == "on" or (assign == "auto" and bool(collisions["one_to_one_likely_v2"]))  # 強制配對，或 auto 時依規則第二版判斷
-        idx = assign_topk(S_f, pools.TOP_K) if applied else topk(S_f, pools.TOP_K)  # 配對後或直接取前五名
-        assign_rep = {"mode": assign, "applied": applied, "top1_collisions": collisions,  # 配對報告
-            **({k: v for k, v in assignment_report(S_f, idx).items() if k == "n_top1_changed"}  # 有配對時取出 Top-1 改變的題數
-                if applied else {"n_top1_changed": 0})}  # 未配對時改變數記為 0
-    else:  # 11-11 版（METHOD_NOTES 2.27）：原有題與新增題是同一批候選人上的兩組題
-        labels = np.array(["orig" if tuple(sgf for sgf, _c in q["games"]) in orig_keys  # 以棋局內容判斷每題屬於 orig 或 added
-                else "added" for q, keys in zip(questions, q_keys) if keys])  # 其餘標為 added，只看有可用棋局的題目
-        base, blocks, apply = topk(S_f, pools.TOP_K), {}, {}  # 不配對的前五名；各區塊的報告與決定
-        for b in sorted(set(labels.tolist())):  # 每個區塊
-            m = labels == b  # 該區塊的題目
-            col = checks.top1_collisions(S_f[m], n_games[m])  # 區塊內的統計量
-            apply[b] = assign == "on" or (assign == "auto" and bool(col["one_to_one_likely_v2"]))  # 區塊內是否配對
-            blocks[b] = {"applied": apply[b], "top1_collisions": col}  # 記錄
-        idx = assign_blocks(S_f, labels, apply, pools.TOP_K) if len(labels) else base  # 逐區塊配對
-        for b in blocks:  # 每個區塊
-            blocks[b]["n_top1_changed"] = int((idx[labels == b, 0] != base[labels == b, 0]).sum())  # 第一名被改的題數
-        applied = any(apply.values())  # 是否有任一區塊配對
-        assign_rep = {"mode": assign, "applied": applied, "top1_collisions": collisions,  # 配對報告
-            "n_top1_changed": int((idx[:, 0] != base[:, 0]).sum()) if len(labels) else 0, "blocks": blocks}  # Top-1 改變的題數與各區塊的報告
-        log("assignment by block: " + ", ".join(f"{b}: {'applied' if v['applied'] else 'not applied'} (distinct Top-1 "  # 每個區塊是否配對與統計量
-                f"{v['top1_collisions']['distinct_top1']}/{v['top1_collisions']['n_questions']}, "  # 訊息：不同 Top-1 數與該區塊題數
-                                                 f"changed {v['n_top1_changed']})" for b, v in blocks.items()),  # 以及改動的題數
-                                             flush=True)  # 立即輸出，結束呼叫
-    rows, j, fallback = [], 0, []  # 提交列；可用題的索引；備案題
-    for question, keys in zip(questions, q_keys):  # 依原順序逐題
-        if keys:  # 有可用的棋局
-            rows.append((question["question_id"], [opening.players[i] for i in idx[j]]))  # 寫出前五名的候選人編號
-            j += 1  # 下一個可用題
-        else:  # 沒有可用的棋局：取前五位候選人（記錄下來；這種題的分數靠運氣）
-            rows.append((question["question_id"], opening.players[:pools.TOP_K]))  # 備案的前五名
-            fallback.append(question["question_id"])  # 記錄
+    assign_rep, fallback, rows = rank_and_build_rows(q_keys, questions, S_f, orig_keys, assign, log, opening)  # 套用配對規則並組成提交列
     margins = (np.sort(S_f, axis=1)[:, -1] - np.sort(S_f, axis=1)[:, -2]).tolist() if usable else []  # 第一名與第二名的分數差
     report = {"candidates": str(cand_path), "questions": str(q_path),  # 題池報告：檔案與規模
         "n_candidates": len(by_player), "n_candidate_games": int(len(cands)),  # 候選人數與候選棋局數
