@@ -31,7 +31,6 @@ if str(ROOT / "src") not in sys.path:  # 尚未加入本儲存庫的 src 時
 import aicup_pid  # noqa: E402  匯入時會把 AI_CUP_2026-1/src 放上 sys.path
 from aicup_pid import pools  # noqa: E402  讀取官方候選檔與題目檔
 from aicup_pid.symmetry import game_sym, transform_sgf  # noqa: E402  --sym-seed 的棋盤旋轉／鏡像
-from aicup_pid.paths import AICUP1  # noqa: E402,F401  匯入後 AI_CUP_2026-1 的 scripts 資料夾已在 sys.path 上
 import trunk_extract as te  # noqa: E402  AI_CUP_2026-1 的重播、投影與向量計算
 from aicup.humansl import load_humansl  # noqa: E402  載入人類棋力網路（Human SL）
 from aicup.l1b import neutral_rows, trunk_features  # noqa: E402  中性詮釋資料列與主幹輸出

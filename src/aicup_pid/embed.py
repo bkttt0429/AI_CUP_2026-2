@@ -64,7 +64,6 @@ class PlayerEmbedding:  # 玩家嵌入：訓練、推論與存讀檔
         self.net.train()  # 切換到訓練模式
         for step in range(c["steps"]):  # 每一步一個情節
             batch = rng.choice(len(players), P, replace=False)  # 抽出本情節的玩家
-            q_vecs, s_vecs = [], []  # 未使用的暫存清單
             rows, owners, sides = [], [], []  # 本情節的列、所屬玩家、屬於查詢或支援
             for b, i in enumerate(batch):  # 逐位玩家組出查詢集與支援集
                 p = players[i]  # 玩家 id
