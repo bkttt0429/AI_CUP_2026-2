@@ -42,6 +42,9 @@ from aicup_pid.components import parse_all  # noqa: E402  平行解析棋譜
 from aicup_pid.embed import PlayerEmbedding  # noqa: E402  每局嵌入成分的模型
 from aicup_pid.fusion import Fusion, standardise  # noqa: E402  融合權重與逐列標準化
 from aicup_pid.trunkstyle import load_store  # noqa: E402  讀每局主幹列
+import os  # 讀取環境變數（叢集路徑的覆寫）
+
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
 
 SIZES = (1, 2, 3)  # 擬題池的題目局數（沒有 5 局題）
 
@@ -70,7 +73,7 @@ def main(argv=None):  # 命令列進入點
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
     parser.add_argument("--tests-dir", default=str(ROOT / "data" / "tests_1111"))  # 官方 v2 檔所在資料夾
     parser.add_argument("--fusion", default=str(ROOT / "results" / "pid_fusion_v2ge.json"))  # 要評估的融合文件
-    parser.add_argument("--ft-dir", default="/work/u2507115/pid_v2/seq_ft_offsim")  # 擬題池微調向量的資料夾
+    parser.add_argument("--ft-dir", default=str(WORK_ROOT / "pid_v2/seq_ft_offsim"))  # 擬題池微調向量的資料夾
     parser.add_argument("--holdout", type=int, default=3)  # 每位候選人留出幾局當題目
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1])  # 切分種子
     parser.add_argument("--steps", nargs="+", type=int, default=[0, 50, 100])  # 要比較的微調步數

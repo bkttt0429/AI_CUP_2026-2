@@ -14,9 +14,11 @@
 #   pid_exp_f0_train.sh <o44|o45|o46|o47> "<成員> [<成員> ...]"        成員 0-7
 # 訓練結束後，啟動腳本在每個成員的紀錄裡確認第 0 折真的有參加訓練。
 # 只有 EMA，沒有狀態檔、沒有快照。從 AI_CUP_2026-1 的工作目錄執行，8 張 GPU。有工作在執行它時不要修改。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local R2=/home/u2507115/BK_AICUP_2026-2 X=/work/u2507115/ext_fox P=/work/u2507115/pid_v2/probep O=/work/u2507115/pid_v2/supj  # 儲存庫、外部資料、投影與第二套特徵的位置
+  local R2=${AICUP2_ROOT} X=${AICUP_WORK}/ext_fox P=${AICUP_WORK}/pid_v2/probep O=${AICUP_WORK}/pid_v2/supj  # 儲存庫、外部資料、投影與第二套特徵的位置
   local fam=$1 members=$2 J=${SLURM_JOB_ID:-local} WIN=${WIN:-9}  # 家族、成員清單、工作編號、視窗大小（預設 9）
   local PLY_W=$X/scale3b/ply PLY_H=$R2/data/ext_ply2/scale3b SUP_H=$R2/data/supj_ext/scale3b  # scale3b 的兩處逐手特徵庫與第二套特徵庫
   local d i k n per slot set free cards lines=() tags=() C tag extra seed mem rc spec data  # 迴圈與設定用的區域變數
@@ -36,7 +38,7 @@ main() {  # 主體包成函式，bash 會先讀完整個函式再執行
   fi  # 結束 comp0 檢查
   mem=$(free -g | awk 'NR==2{print $4}')  # 節點的空閒記憶體（GB）
   [ "$mem" -ge "${MIN_FREE_GB:-200}" ] || { echo "node $(hostname) has only $mem GB of free memory (page cache full): not started"; return 1; }  # 快取佔滿的節點載入很慢，不啟動
-  free=$(df -BM --output=avail /work/u2507115 | tail -1 | tr -dc '0-9')  # /work 的剩餘空間（MB）
+  free=$(df -BM --output=avail ${AICUP_WORK} | tail -1 | tr -dc '0-9')  # /work 的剩餘空間（MB）
   [ "$free" -ge 5000 ] || { echo "/work has only $free MB free: not started (the rank session's training needs 4 GB)"; return 1; }  # 替棋力那邊的訓練保留空間
   IFS=, read -r -a cards <<< "${CUDA_VISIBLE_DEVICES:?}"  # 本工作的 GPU 清單
   [ "${#cards[@]}" -eq 8 ] || { echo "expected eight GPUs"; return 1; }  # 需要整個節點的 8 張卡
@@ -67,7 +69,7 @@ main() {  # 主體包成函式，bash 會先讀完整個函式再執行
            seed=$((330 + i)) ;;  # 種子 330-337
     esac  # 結束家族設定
     extra="$extra --shape-prev 1"  # 加上第二個視窗（前一手落點周圍，有自己的編碼器）
-    [ -e /work/u2507115/pid_v2/seqnet/ckpt_-1_${tag}e.pt ] && { echo "ckpt of $tag exists already"; return 1; }  # 不覆蓋已訓練好的檢查點
+    [ -e ${AICUP_WORK}/pid_v2/seqnet/ckpt_-1_${tag}e.pt ] && { echo "ckpt of $tag exists already"; return 1; }  # 不覆蓋已訓練好的檢查點
     set=""  # 這個成員的 GPU 清單
     for k in $(seq 0 $((per - 1))); do set="$set${set:+,}${cards[$((per * slot + k))]}"; done  # 依序取 per 張卡，以逗號串起
     if [ "$per" -gt 1 ]; then  # 多卡的成員
@@ -93,7 +95,7 @@ main() {  # 主體包成函式，bash 會先讀完整個函式再執行
   for tag in "${tags[@]}"; do  # 訓練的折必須包含第 0 折（缺少特徵庫時會靜靜地把它排除）
     grep -qE "training on .*folds \[-9, 0, 1, 2, 3, 4\]" logs/nano4/pidseq_-1_${tag}-$J.log || { echo "ALERT: the log of $tag does not show fold 0 among the training folds"; rc=1; }  # 紀錄裡沒有第 0 折就警示
   done  # 結束紀錄核對
-  echo "checkpoints of $fam so far: $(ls /work/u2507115/pid_v2/seqnet | grep -c "ckpt_-1_${fam}.*e\.pt"); $(date '+%F %T')"  # 回報這個家族目前的檢查點數
+  echo "checkpoints of $fam so far: $(ls ${AICUP_WORK}/pid_v2/seqnet | grep -c "ckpt_-1_${fam}.*e\.pt"); $(date '+%F %T')"  # 回報這個家族目前的檢查點數
   return $rc  # 回傳結果
 }  # 結束 main
 main "$@"; exit $?  # 執行主流程並以它的結果結束

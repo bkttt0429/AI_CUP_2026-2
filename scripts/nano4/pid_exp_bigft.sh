@@ -10,9 +10,11 @@
 #     old   oldsim_<side>_s0_net-1_<family>s<k>e_t{0,50}.npz    預設輸出資料夾：data/pid_v2_seq_ft_oldsim
 # o44F-o47F 的成員連結缺少時在這裡建立（scripts/nano4/pid_exp_f0_train.sh 的標籤）。
 # 從 AI_CUP_2026-1 的工作目錄執行，8 張 GPU。有工作在執行它時不要修改。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local R2=/home/u2507115/BK_AICUP_2026-2 SN=/work/u2507115/pid_v2/seqnet fam=$1 what=$2 J=${SLURM_JOB_ID:-local}  # 儲存庫、檢查點資料夾、家族、模式與工作編號
+  local R2=${AICUP2_ROOT} SN=${AICUP_WORK}/pid_v2/seqnet fam=$1 what=$2 J=${SLURM_JOB_ID:-local}  # 儲存庫、檢查點資料夾、家族、模式與工作編號
   local out G i k w n t a f free rc=0 tags=() tasks=() pids=() t0=$SECONDS  # 迴圈變數、成員標籤、待做的微調與計時
   IFS=, read -r -a G <<< "${CUDA_VISIBLE_DEVICES:?}"  # 本工作的 GPU 清單
   [ "${#G[@]}" -eq 8 ] || { echo "expected eight GPUs"; return 1; }  # 需要整個節點的 8 張卡

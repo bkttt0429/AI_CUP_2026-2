@@ -14,8 +14,11 @@ import json  # 讀寫融合文件（JSON）
 import re  # 檢查家族名稱的格式
 import sys  # 讀取命令列參數，錯誤時結束程式
 from pathlib import Path  # 以路徑物件處理檔案位置
+import os  # 讀取環境變數（叢集路徑的覆寫）
 
-REPO_ROOT, SN = Path("/home/u2507115/BK_AICUP_2026-2"), Path("/work/u2507115/pid_v2/seqnet")  # 叢集上的儲存庫根目錄與序列網路檢查點資料夾
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
+REPO_ROOT, SN = Path(os.environ.get("AICUP2_ROOT", "/home/u2507115/BK_AICUP_2026-2")), WORK_ROOT / "pid_v2/seqnet"  # 叢集上的儲存庫根目錄與序列網路檢查點資料夾
 name, spec, new = sys.argv[1], sys.argv[2].split("+"), set(sys.argv[3:])  # 文件名稱、組成（以 + 分開的 家族[*比重]）、新家族
 ref = json.loads((REPO_ROOT / "results/pid_fusion_v2ge.json").read_text())  # 參考融合文件 v2ge：權重等其餘欄位沿用它
 F = lambda tag: [str(REPO_ROOT / f"data/seq_ft/official_{pool}_net-1{tag}_t50.npz") for pool in ("pub2", "priv2")]  # noqa: E731  一個網路在 pub2、priv2 兩個新增池微調 50 步後的向量檔路徑

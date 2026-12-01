@@ -27,6 +27,8 @@ from pathlib import Path  # 路徑處理
 
 import numpy as np  # 精簡分段檔的陣列與 npz 檔
 
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
 MOVE = re.compile(rb";\s*([BW])\[([a-s]{2})?\]")  # SGF 裡的一手：顏色與座標（空括號為虛手）
 PROP = re.compile(rb"([A-Z]{1,2})\[([^\]]*)\]")  # 棋譜檔頭的屬性，例如 PB[...]、SZ[19]
 SYMS = [lambda x, y: (x, y), lambda x, y: (18 - x, y), lambda x, y: (x, 18 - y), lambda x, y: (18 - x, 18 - y),  # 棋盤八種對稱的前四種：恆等、兩種鏡射與轉 180 度
@@ -186,7 +188,7 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--archives")  # 匯入：壓縮檔所在的資料夾
     parser.add_argument("--parts", nargs="*", default=[])  # 閘門：匯入輸出的資料夾
     parser.add_argument("--out", required=True)  # 輸出資料夾或 JSON 檔
-    parser.add_argument("--salt-file", default="/work/u2507115/ext_fox/account_salt.bin", help="local secret for the account keys; never in the repository")  # 帳號雜湊的鹽檔
+    parser.add_argument("--salt-file", default=str(WORK_ROOT / "ext_fox/account_salt.bin"), help="local secret for the account keys; never in the repository")  # 帳號雜湊的鹽檔
     parser.add_argument("--tmp", default="/dev/shm", help="where an archive is unpacked while it is read (removed afterwards)")  # 解壓位置（RAM 磁碟）
     parser.add_argument("--chunk", type=int, default=50000)  # 每個分段檔最多放幾份棋譜
     parser.add_argument("--min-moves", type=int, default=30)  # 保留的最少手數

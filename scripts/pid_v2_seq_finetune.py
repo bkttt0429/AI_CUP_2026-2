@@ -30,6 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]  # 本儲存庫（AI_CUP_2026-2�
 sys.path[:0] = [str(AICUP1 / "src"), str(AICUP1 / "scripts/m_series"), str(REPO_ROOT / "src"), str(REPO_ROOT / "scripts")]  # 兩個儲存庫的套件與腳本放到搜尋路徑最前面
 import m88_seqid as m88  # noqa: E402  序列網路的定義（棋力 session 的 M88）
 
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
 
 def _exact(net, arrays):  # 精確視窗網路需要的顏色打包
     """arrays for a network with the exact window (pid_winx.py, METHOD_NOTES 2.180): its colours carry the removal plies
@@ -162,8 +164,8 @@ def finetune(net, pool_arrays, owner, steps_out, save, learning_rate, p_ep, m_ep
 ARCH0 = (m88.D, m88.LAYERS, m88.HEADS, m88.FFN)  # m88 預設的網路大小，載入其他大小後要還原
 # 依檢查點記錄的名稱（pid_seq_train.py --sup-name）選有監督的特徵集：官方題池的分段檔、競賽
 # 訓練棋局的分段檔（sim 模式）、該特徵集的統計檔
-SUP_SETS = {None: (["/work/u2507115/pid_v2/sup_pools/ply"], ["/work/u2507115/pid_v2/probeb/ply", "/work/u2507115/pid_v2/probec/ply"], "/work/u2507115/pid_v2/probeb/stats.npz"),  # 檢查點沒記錄名稱時用的特徵集（sup_pools／probeb／probec）
-            "js": (["/work/u2507115/pid_v2/supj/pools"], ["/work/u2507115/pid_v2/probep/ply_js", "/work/u2507115/pid_v2/supj/comp"], "/work/u2507115/pid_v2/probep/stats_js.npz")}  # 檢查點記錄名稱為 js 時用的特徵集（supj／probep）
+SUP_SETS = {None: ([str(WORK_ROOT / "pid_v2/sup_pools/ply")], [str(WORK_ROOT / "pid_v2/probeb/ply"), str(WORK_ROOT / "pid_v2/probec/ply")], str(WORK_ROOT / "pid_v2/probeb/stats.npz")),  # 檢查點沒記錄名稱時用的特徵集（sup_pools／probeb／probec）
+            "js": ([str(WORK_ROOT / "pid_v2/supj/pools")], [str(WORK_ROOT / "pid_v2/probep/ply_js"), str(WORK_ROOT / "pid_v2/supj/comp")], str(WORK_ROOT / "pid_v2/probep/stats_js.npz"))}  # 檢查點記錄名稱為 js 時用的特徵集（supj／probep）
 
 
 def load_net(ckpt, state="best"):  # 載入一個基礎檢查點
@@ -184,8 +186,8 @@ def main(argv=None):  # 命令列進入點
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
     parser.add_argument("--mode", required=True, choices=("sim", "official", "oldsim", "orig"))  # 四種題池
     parser.add_argument("--side", choices=("pub", "priv"), default="pub", help="oldsim: which ORIGINAL pool")  # 原題池的哪一邊（oldsim／orig）
-    parser.add_argument("--ply-original", default="/work/u2507115/pid_v2/ply_original")  # 原題池候選人的逐手特徵
-    parser.add_argument("--ply-origq", default="/work/u2507115/pid_v2/ply_origq", help="orig mode: per-ply parts of the ORIGINAL pools' question games (pid_v2_ply_extract.py --original-questions)")  # 原題池題目棋局的逐手特徵
+    parser.add_argument("--ply-original", default=str(WORK_ROOT / "pid_v2/ply_original"))  # 原題池候選人的逐手特徵
+    parser.add_argument("--ply-origq", default=str(WORK_ROOT / "pid_v2/ply_origq"), help="orig mode: per-ply parts of the ORIGINAL pools' question games (pid_v2_ply_extract.py --original-questions)")  # 原題池題目棋局的逐手特徵
     parser.add_argument("--fold", type=int, default=1)  # sim 模式的折
     parser.add_argument("--seed", type=int, default=0)  # sim 模式的題池種子，也決定微調的亂數
     parser.add_argument("--pool", choices=("pub2", "priv2"), default="pub2")  # official 模式的新增池
@@ -199,9 +201,9 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--m-ep", type=int, default=8)  # 每位玩家的局數
     parser.add_argument("--ckpt-dir", default=str(AICUP1 / "results/m88"))  # 基礎檢查點的資料夾
     parser.add_argument("--ckpt-suffix", default="", help="checkpoint file ckpt_<v><suffix>.pt")  # 檢查點檔名的後綴
-    parser.add_argument("--ply-dir", default="/work/u2507115/pid_v2/ply_official")  # 新增池的逐手特徵
+    parser.add_argument("--ply-dir", default=str(WORK_ROOT / "pid_v2/ply_official"))  # 新增池的逐手特徵
     parser.add_argument("--tests-dir", default=str(REPO_ROOT / "data" / "tests_1111"))  # 官方 v2 檔所在資料夾
-    parser.add_argument("--out", default="/work/u2507115/pid_v2/seq_ft")  # 向量的輸出資料夾
+    parser.add_argument("--out", default=str(WORK_ROOT / "pid_v2/seq_ft"))  # 向量的輸出資料夾
     parser.add_argument("--state", choices=("best", "last"), default="best", help="the checkpoint's state with the best held-out top-1 on seen players, or the one after its final step")  # 用檢查點的哪一份權重
     parser.add_argument("--holdout", type=int, default=0, help="official mode: games per candidate kept out of the fine-tune (pseudo-pool; 0 = the real pool)")  # 擬題池：每人留出的局數
     parser.add_argument("--holdout-seed", type=int, default=0)  # 留局的抽樣種子（oldsim 模式也用它切模擬題池）

@@ -4,9 +4,11 @@
 # 探針 B 棋局的逐手特徵，有與沒有四個 policy 純量兩種（一次產生兩個特徵庫）：
 #   /work/u2507115/pid_v2/probep/ply_j   64 維        /work/u2507115/pid_v2/probep/ply_js   64 維 + 4 個純量
 # 從 AI_CUP_2026-1 的工作目錄執行，8 張 GPU。有工作在執行它時不要修改；主體是一個函式，在最後一行呼叫。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local R2=/home/u2507115/BK_AICUP_2026-2 B=/work/u2507115/pid_v2/probeb D=/work/u2507115/pid_v2/probep rc  # 儲存庫、探針 B 與探針 P 的位置
+  local R2=${AICUP2_ROOT} B=${AICUP_WORK}/pid_v2/probeb D=${AICUP_WORK}/pid_v2/probep rc  # 儲存庫、探針 B 與探針 P 的位置
   if [ ! -s $D/proj3.npz ]; then  # 還沒有聯合投影時才擬合
     python -I $R2/scripts/pid_sup_fit.py --rows $D/rows --blocks g x e --fit-folds 3 4 --k 64 --out $D/proj3.npz || { echo "projection fit FAILED"; return 1; }  # 三個區塊聯合擬合 64 維投影，只用第 3、4 折
   fi  # 結束投影擬合

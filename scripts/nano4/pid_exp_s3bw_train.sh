@@ -10,9 +10,11 @@
 # 軌跡；以 pid_exp_snapread.sh 讀取後刪除。
 #   [WIN=9] pid_exp_s3bw_train.sh <o32|o33|o34|o35> <組 0|1>       第 0 組 = 成員 0-3，第 1 組 = 成員 4-7
 # 只有 EMA，沒有狀態檔。從不讀第 0 折。從 AI_CUP_2026-1 的工作目錄執行，8 張 GPU。有工作在執行它時不要修改。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local R2=/home/u2507115/BK_AICUP_2026-2 X=/work/u2507115/ext_fox P=/work/u2507115/pid_v2/probep O=/work/u2507115/pid_v2/supj fam=$1 grp=$2 J=${SLURM_JOB_ID:-local} WIN=${WIN:-9}  # 各資料位置、家族、成員組、工作編號、視窗大小（預設 9）
+  local R2=${AICUP2_ROOT} X=${AICUP_WORK}/ext_fox P=${AICUP_WORK}/pid_v2/probep O=${AICUP_WORK}/pid_v2/supj fam=$1 grp=$2 J=${SLURM_JOB_ID:-local} WIN=${WIN:-9}  # 各資料位置、家族、成員組、工作編號、視窗大小（預設 9）
   local PLY_W=$X/scale3b/ply PLY_H=$R2/data/ext_ply2/scale3b SUP_H=$R2/data/supj_ext/scale3b d i k slot pair free cards lines=() C tag extra seed  # scale3b 的特徵庫與迴圈、設定用的區域變數
   local OFF="--ext-ply $X/pilot/ply $X/scale1/ply_a $X/scale1/ply_b $R2/data/ext_ply/scale1_c $R2/data/ext_ply/scale2_top $R2/data/ext_ply/scale2_5d $PLY_W $PLY_H --ext-select $X/pilot/select.csv $X/scale1/select.csv $X/scale2_top/select.csv $X/scale2_5d/select.csv $X/scale3b/select.csv"  # 全部外部帳號：八個逐手特徵資料夾與五個選取檔
   local SUP="--sup-ply $P/ply_js $O/comp $O/ext $SUP_H --sup-stats $P/stats_js.npz"  # 第二套特徵：探針、競賽棋局與外部帳號的特徵庫及尺度檔；沒有第 0 折的 comp0
@@ -21,7 +23,7 @@ main() {  # 主體包成函式，bash 會先讀完整個函式再執行
     [ "$(ls "$d" 2> /dev/null | grep -c 'ply_x_.*[0-9]\.npz$')" -ge 200 ] || { echo "external ply folder $d is missing or incomplete"; return 1; }  # 缺少或不完整（不到 200 個分段檔）就不啟動；讀檔端只擋完全沒有分段檔的資料夾
   done  # 結束外部資料檢查
   [ -e "$X/scale3b/CHECK_PASSED" ] || { echo "the scale3b stores have not passed their check (ext_fox_scale3b.sh check)"; return 1; }  # scale3b 特徵庫必須已通過核對
-  free=$(df -BM --output=avail /work/u2507115 | tail -1 | tr -dc '0-9')  # /work 的剩餘空間（MB）
+  free=$(df -BM --output=avail ${AICUP_WORK} | tail -1 | tr -dc '0-9')  # /work 的剩餘空間（MB）
   [ "$free" -ge 5000 ] || { echo "/work has only $free MB free: not started (the rank session's training needs 4 GB)"; return 1; }  # 替棋力那邊的訓練保留空間
   IFS=, read -r -a cards <<< "${CUDA_VISIBLE_DEVICES:?}"  # 本工作的 GPU 清單
   python -I -m py_compile $R2/scripts/pid_win.py $R2/scripts/pid_seq_train_w.py || { echo "a script does not compile"; return 1; }  # 先確認訓練程式與視窗模組可以編譯
@@ -47,7 +49,7 @@ main() {  # 主體包成函式，bash 會先讀完整個函式再執行
            if [ "$i" -lt 6 ]; then tag=o35As$i; extra=""; seed=$((160 + i)); else tag=o35Cs$((i - 6)); extra="--sup-only"; seed=$((170 + i - 6)); fi ;;  # As 種子 160-165，Cs 種子 170-171
       *) echo "unknown family $fam"; return 2 ;;  # 不認得的家族
     esac  # 結束家族設定
-    [ -e /work/u2507115/pid_v2/seqnet/ckpt_-1_${tag}e.pt ] && { echo "ckpt of $tag exists already"; return 1; }  # 不覆蓋已訓練好的檢查點
+    [ -e ${AICUP_WORK}/pid_v2/seqnet/ckpt_-1_${tag}e.pt ] && { echo "ckpt of $tag exists already"; return 1; }  # 不覆蓋已訓練好的檢查點
     if [ "$i" -lt 2 ]; then  # 前兩個成員另外存快照
       case "$fam" in o32) extra="$extra --snap 10000 20000 30000" ;; o33) extra="$extra --snap 30000 35000" ;;  # o32 與 o33 的快照步數
                      o34) extra="$extra --snap 10000 15000 20000 25000" ;; o35) extra="$extra --snap 5000 10000 15000 20000" ;; esac  # o34 與 o35 的快照步數
@@ -69,7 +71,7 @@ main() {  # 主體包成函式，bash 會先讀完整個函式再執行
   local rc=$?  # 訓練的結束碼
   rm -f "$spec"  # 刪除暫存的規格檔
   grep -hE "training on|supervised per-ply" logs/nano4/pidseq_-1_${fam}*-$J.log | sort -u | cut -c1-260  # 摘錄各成員的資料紀錄
-  ls -la /work/u2507115/pid_v2/seqnet | grep -c "ckpt_-1_${fam}.*e\.pt"  # 清點這個家族已寫出的檢查點
+  ls -la ${AICUP_WORK}/pid_v2/seqnet | grep -c "ckpt_-1_${fam}.*e\.pt"  # 清點這個家族已寫出的檢查點
   return $rc  # 回傳結果
 }  # 結束 main
 main "$@"; exit $?  # 執行主流程並以它的結果結束
