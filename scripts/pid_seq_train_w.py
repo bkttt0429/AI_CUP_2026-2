@@ -274,8 +274,9 @@ def evaluate_unseen(model, step, label, C, embed, hk, log, owner, proto_rows, un
     return res  # 加入訓練歷程
 
 
-def main(argv=None):  # 訓練一個網路
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共用的本體）
+    """依命令列參數訓練一個序列網路並寫出檢查點，回傳結束碼 0。三支訓練程式的 main 都轉呼叫這裡：argv 是命令列參數（None 表示讀 sys.argv）；win_level 決定提供哪些棋形視窗選項與行為（1 = pid_seq_train_w.py：只有 --shape-win；2 = pid_seq_train_w2.py：加上 --shape-age、--shape-prev；3 = pid_seq_train_w3.py：再加上 --shape-own2、--shape-ch、--shape-depth）；doc 是呼叫端模組的說明文字，第一行當作 --help 的描述。"""
+    ap = argparse.ArgumentParser(description=doc.split("\n")[0])  # 以呼叫端模組說明的第一行當描述
     ap.add_argument("--net", type=int, required=True, help="1-4: the fold left out (never sees its players); -1: folds 1-4")  # 留出的折（1–4，不看其玩家）；-1 = 不留出，用第 1–4 折訓練（--all-folds 時含第 0 折）
     ap.add_argument("--tag", required=True)  # 檢查點與紀錄的標記
     ap.add_argument("--out", default="/work/u2507115/pid_v2/seqnet")  # 檢查點輸出資料夾
@@ -301,6 +302,13 @@ def main(argv=None):  # 訓練一個網路
     ap.add_argument("--no-deep", action="store_true", help="leave the games of the deeper selections out (a control arm inside a job that loaded them)")  # 對照臂：排除較深挑選的棋局
     ap.add_argument("--ext-share", type=float, default=None, help="share of an episode's players that are external (default: no quota)")  # 情節中外部帳號的比例
     ap.add_argument("--shape-win", type=int, default=0, help="METHOD_NOTES 2.170 (probe W): the stones in an N x N window around every ply's point as one more input, read by a small convolutional encoder trained with the network (scripts/pid_win.py); stored in the checkpoint under win, the loaders rebuild it")  # 棋形視窗的邊長（0 = 不用）
+    if win_level >= 2:  # pid_seq_train_w2.py 起提供的視窗選項
+        ap.add_argument("--shape-age", type=int, default=0, help="METHOD_NOTES 2.192 (pid_win2.py): 1 = every stone of the window also carries how long ago it was played (eight buckets)")  # 視窗內每顆棋子另帶其年齡
+        ap.add_argument("--shape-prev", type=int, default=0, help="METHOD_NOTES 2.192 (pid_win2.py): 1 = a second window around the previous ply's point, read by its own encoder")  # 對手上一手周圍的第二個視窗
+    if win_level >= 3:  # pid_seq_train_w3.py 才提供的視窗選項
+        ap.add_argument("--shape-own2", type=int, default=0, help="METHOD_NOTES 2.202 (pid_win3.py): 1 = a third window around the mover's OWN last move (the ply before the previous one)")  # 自己上一手周圍的第三個視窗
+        ap.add_argument("--shape-ch", type=int, default=64, help="METHOD_NOTES 2.202: channels of the window encoders (64 in every family so far)")  # 視窗編碼器的通道數（o49F 用 128）
+        ap.add_argument("--shape-depth", type=int, default=0, help="METHOD_NOTES 2.202 (pid_win3.py): further residual blocks in every window encoder")  # 每個視窗編碼器額外的殘差塊數
     ap.add_argument("--arch", default=None, help="D,LAYERS,HEADS,FFN of the transformer (M90: 384,8,8,1536); stored in the checkpoint, the loaders rebuild the same network")  # Transformer 的寬度、層數、注意力頭、FFN
     ap.add_argument("--sym-aug", action="store_true")  # 每個情節隨機一種棋盤對稱
     ap.add_argument("--drop-open", type=float, default=0.0, help="share of the games of a batch whose opening is hidden (board vectors and played points of the first K plies, "  # 部分棋局隱藏開局
@@ -493,9 +501,18 @@ def main(argv=None):  # 訓練一個網路
     if a.shape_win:  # 加入棋形視窗輸入
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # 讓同資料夾的 pid_win 可被匯入
         import pid_win  # 棋形視窗編碼器
-        win_cfg = {"size": int(a.shape_win), "ch": 64}  # 視窗邊長；編碼器固定 64 通道
-        pid_win.wrap(net, win_cfg)  # 就地把視窗編碼器加到網路上
-        log(f"window input: {a.shape_win} x {a.shape_win} cells around every ply's point, {sum(p.numel() for p in net.win.parameters())} parameters (pid_win.py)")  # 記錄視窗大小與參數量
+        win_cfg = {"size": int(a.shape_win), "ch": int(a.shape_ch) if win_level >= 3 else 64}  # 視窗邊長與編碼器通道數（第 3 級才能用 --shape-ch 指定，其餘固定 64）
+        if win_level >= 2 and (a.shape_age or a.shape_prev):  # METHOD_NOTES 2.192：pid_win2.py 的視窗變體
+            win_cfg.update(age=int(a.shape_age), prev=int(a.shape_prev))  # 記下棋子年齡與第二視窗的設定
+        if win_level >= 3 and (a.shape_own2 or a.shape_depth):  # METHOD_NOTES 2.202：pid_win3.py 的變體（不與棋子年齡並用）
+            import pid_win3  # 第三視窗與加深編碼器的實作
+            assert not a.shape_age, "--shape-own2 / --shape-depth are not offered with --shape-age"  # 不能與 --shape-age 並用
+            win_cfg.pop("age", None)  # 拿掉棋子年齡的設定
+            win_cfg.update(prev=int(a.shape_prev), own2=int(a.shape_own2), depth=int(a.shape_depth))  # pid_win3 的設定
+            pid_win3.wrap(net, win_cfg)  # 就地加上 pid_win3 的視窗編碼器
+        else:  # 其餘設定（例如 o49F 的 128 通道＋第二視窗）
+            pid_win.wrap(net, win_cfg)  # 由 pid_win.wrap 分派（有棋子年齡或第二視窗時交給 pid_win2）
+        log(f"window input: {a.shape_win} x {a.shape_win} cells around every ply's point, {sum(p.numel() for p in net.win.parameters())} parameters (pid_win.py); cfg {win_cfg}" if win_level >= 2 else f"window input: {a.shape_win} x {a.shape_win} cells around every ply's point, {sum(p.numel() for p in net.win.parameters())} parameters (pid_win.py)")  # 記錄視窗大小與參數量（第 2 級起也記錄設定）
     sample = G["GL"][rng.choice(idx, min(4000, len(idx)), replace=False)].astype(np.float32).reshape(-1, 128)  # 抽至多 4000 局的逐手向量估計標準化參數
     sample = sample[np.abs(sample).sum(1) > 0]  # 去掉補齊的全零手
     net.mu.copy_(torch.as_tensor(sample.mean(0)))  # 輸入標準化的平均
@@ -725,6 +742,11 @@ def main(argv=None):  # 訓練一個網路
     state_file.unlink(missing_ok=True)  # 完成後刪除續跑檔
     log(f"net {name}: wrote ckpt_{v}_{a.tag}.pt and ckpt_{v}_{a.tag}e.pt in {out}")  # 記錄輸出的檔案
     return 0  # 成功
+
+
+def main(argv=None):  # 訓練一個網路（只有 --shape-win 的版本）
+    """本檔的進入點：以第 1 級的視窗選項呼叫共用的 train。"""
+    return train(argv, 1, __doc__)  # 本體在 train（三支訓練程式共用）
 
 
 def fork_networks(argv, main):  # 一個工作內多個網路共用一份棋局（三支訓練程式共用的 fork 驅動）
