@@ -39,7 +39,7 @@ def main(argv=None):  # 求投影並寫出 npz
     assert 0 not in a.fit_folds, "fold 0 is never read"  # 第 0 折一律不使用
     games = v2.training_games(aicup_pid.TRAIN_DIR).merge(pd.read_csv(FOLDS_CSV, dtype={"player_id": str})[["player_id", "fold"]], on="player_id")  # 每局訓練棋局附上其玩家的折
     owner_of = dict(zip(games.game_key[games.fold.isin(a.fit_folds)], games.player_id[games.fold.isin(a.fit_folds)]))  # 指定折的棋局：棋局鍵 -> 玩家
-    rows, own = {}, {}  # 棋局鍵 -> 每局列（own 沒有用到）
+    rows = {}  # 棋局鍵 -> 每局列
     for d in a.rows:  # 每個資料夾
         for f in sorted(glob.glob(f"{d}/*.npz")):  # 每個檔案
             if f.endswith(".tmp.npz"):  # 寫到一半的暫存檔

@@ -10,7 +10,7 @@ from collections import Counter  # 計數
 
 import numpy as np  # 陣列運算
 
-from aicup.sgf import handicap, properties  # SGF 的讓子數與屬性讀取工具
+from aicup.sgf import properties  # SGF 的屬性讀取工具
 from aicup.submission import check_game  # 檢查棋局能否重播
 from aicup_pid import pools  # 題池與官方分數工具
 from aicup_pid.components import COMPONENTS, fit_from_parsed, score_questions  # 主線成分的擬合與計分
