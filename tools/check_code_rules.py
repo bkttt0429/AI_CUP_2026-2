@@ -10,7 +10,7 @@
 檢查項目：
 1. 中文註解：src/、scripts/、tools/ 底下的 .py、.sh、.sbatch，每一行程式碼都要在同一行行尾有繁體中文註解；
    整行註解要有中文；新寫的 docstring 要有中文（tools/docstrings_baseline.txt 列出比賽時既有、維持原文的
-   docstring）；不可用反斜線續行。docstring 的每一行、多行字串與 heredoc 的內部行、空行、shebang、
+   docstring）；不可用反斜線續行；Python 一行只寫一個敘述，不可用分號串接（shell 不受此限）。docstring 的每一行、多行字串與 heredoc 的內部行、空行、shebang、
    編碼宣告與 #SBATCH 指令行不需要註解。
 2. 重複函式：上述範圍內，本體相同（忽略名稱與 docstring）且至少 3 個敘述的函式；
    tools/duplicates_baseline.txt 列出的既有重複不算失敗。
@@ -86,7 +86,7 @@ def check_python(path, text):  # 檢查一個 Python 檔的中文註解規則
     doc_lines, bad_docs = docstring_lines(tree)  # 取得 docstring 的行號與缺中文者
     known = known_docstrings()  # 比賽時既有、維持原文的 docstring
     problems += [f"{path}:{n}: docstring 要寫繁體中文（{q}）" for n, q in bad_docs if f"{path}:{q}" not in known]  # 只有新的 docstring 算違規
-    code_lines, comments, exempt = set(), {}, set()  # 程式行、註解內容、豁免行
+    code_lines, comments, exempt, joined = set(), {}, set(), set()  # 程式行、註解內容、豁免行、出現分號的行
     for tok in tokenize.generate_tokens(io.StringIO(text).readline):  # 逐一讀取記號
         kind, (srow, _), (erow, _) = tok.type, tok.start, tok.end  # 取出記號種類與起訖行
         if kind == tokenize.COMMENT:  # 註解記號
@@ -97,6 +97,8 @@ def check_python(path, text):  # 檢查一個 Python 檔的中文註解規則
             code_lines.update(range(srow, erow + 1))  # 記號跨越的每一行都是程式行
             if erow > srow:  # 跨行的記號（多行字串）
                 exempt.update(range(srow, erow))  # 只有最後一行能接註解，前面的行豁免
+            if kind == tokenize.OP and tok.string == ";":  # 分號記號只會出現在敘述之間或敘述之後（字串與註解裡的分號不是記號）
+                joined.add(srow)  # 記下這一行，稍後回報
     lines = text.splitlines()  # 逐行內容，用來檢查續行
     for n in sorted(code_lines - doc_lines - exempt):  # 逐一檢查需要註解的程式行
         note = comments.get(n)  # 取得同一行的註解
@@ -116,6 +118,7 @@ def check_python(path, text):  # 檢查一個 Python 檔的中文註解規則
     for n in sorted(code_lines - exempt):  # 檢查反斜線續行
         if n <= len(lines) and lines[n - 1].rstrip().endswith("\\") and n not in doc_lines:  # 行末是反斜線
             problems.append(f"{path}:{n}: 不可用反斜線續行，請改用括號")  # 回報續行
+    problems += [f"{path}:{n}: 一行只能寫一個敘述，不可用分號串接" for n in sorted(joined)]  # 每個敘述各佔一行，才有自己的註解
     return problems  # 回傳全部違規
 
 
