@@ -90,7 +90,8 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（也是各變體的分派
             self.conv = nn.Sequential(nn.Conv2d(16, 48, 3, padding=1), nn.GELU(), nn.Conv2d(48, ch, 3, padding=1, stride=2), nn.GELU(),  # 三層卷積，第二層解析度減半
                                       nn.Conv2d(ch, ch, 3, padding=1), nn.GELU())  # 第三層卷積
             self.out = nn.Linear(2 * ch, D)  # 中心格與全視窗平均接起來，投影到網路寬度
-            nn.init.zeros_(self.out.weight); nn.init.zeros_(self.out.bias)  # 輸出層從零開始，起點等於原網路
+            nn.init.zeros_(self.out.weight)  # 輸出層的權重從零開始，起點等於原網路
+            nn.init.zeros_(self.out.bias)  # 輸出層的偏差也從零開始
             self.size = size  # 記下視窗大小
 
         def forward(self, pos, mov):  # 每手的視窗向量
@@ -121,14 +122,18 @@ def selftest():  # 自我檢查
     import torch  # 呼叫 windows
     rng = np.random.default_rng(0)  # 固定種子
     B, T, size = 6, 40, 9  # 6 局、40 手、9 x 9 視窗
-    pos = rng.integers(0, 361, (B, T)); pos[0, 5] = 361; pos[1, 30:] = 362; pos[2, 7] = pos[2, 3]  # 一手 pass、補齊、同一點下兩次
+    pos = rng.integers(0, 361, (B, T))  # 隨機落點：每局每手一個 0 到 360 的點
+    pos[0, 5] = 361  # 第 0 局第 5 手改成 pass
+    pos[1, 30:] = 362  # 第 1 局第 30 手起改成補齊
+    pos[2, 7] = pos[2, 3]  # 第 2 局第 7 手下在第 3 手的同一點
     mov = np.tile(np.arange(T) % 2, (B, 1))  # 黑白交替
     cells, ok = windows(torch.as_tensor(pos), torch.as_tensor(mov), size)  # 待測的組法
     cells, ok = cells.numpy(), ok.numpy()  # 轉回 numpy 比對
     p = size // 2  # 視窗半徑
     bad = 0  # 不一致的格數
     for b in range(B):  # 每一局
-        board = np.zeros((19, 19), int); when = np.zeros((19, 19), int)  # 各點的顏色＋1 與落子手數
+        board = np.zeros((19, 19), int)  # 各點的顏色加 1，0 表示空點
+        when = np.zeros((19, 19), int)  # 各點最後落子的手數，從 1 起算
         for t in range(T):  # 每一手
             if pos[b, t] < 361:  # 有落點的手
                 y, x = divmod(pos[b, t], 19)  # 落點座標
@@ -146,7 +151,8 @@ def selftest():  # 自我檢查
                         else:  # 更早的子
                             want = 1 if board[yy, xx] - 1 == mov[b, t] else 2  # 己方 1、對方 2
                         bad += int(cells[b, t, i * size + j] != want)  # 累計不一致
-                board[y, x] = mov[b, t] + 1; when[y, x] = t + 1  # 落子（不提子）
+                board[y, x] = mov[b, t] + 1  # 落子：記下該點的顏色加 1（不提子）
+                when[y, x] = t + 1  # 記下這一點落子的手數
             assert ok[b, t] == (pos[b, t] < 361)  # 遮罩也要一致
     print(f"window builder against a plain replay: {bad} differing cells of {B * T * size * size}")  # 回報結果
     return bad == 0  # 全部一致才算通過
