@@ -29,6 +29,8 @@ from aicup.humansl import load_humansl  # noqa: E402  載入 Human SL 網路
 from aicup.l1b import neutral_rows  # noqa: E402  黑白各一列的中性 metadata
 from aicup.scoring import load_games  # noqa: E402  依棋局鍵讀取訓練棋譜
 
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
 te = pid_trunk.te  # AI_CUP_2026-1 的 trunk_extract（檢查點路徑、工作行程初始化）
 MAX_T = 0  # --max-plies（在 fork 工作行程池之前設定）
 
@@ -52,7 +54,7 @@ def main(argv=None):  # 抽取一個分片的逐手有監督特徵
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
     parser.add_argument("--keys", default=None, help="training game keys (text file)")  # 訓練棋局鍵的清單
     parser.add_argument("--pools", default=None, help="instead of --keys: the official pools of this tests folder - every game of the added pools, and the games of the original pools that have per-ply vectors in --original-ply")  # 改抽官方題池的棋局
-    parser.add_argument("--original-ply", default="/work/u2507115/pid_v2/ply_original")  # 原題池逐手向量的資料夾
+    parser.add_argument("--original-ply", default=str(WORK_ROOT / "pid_v2/ply_original"))  # 原題池逐手向量的資料夾
     parser.add_argument("--proj", required=True)  # pid_sup_fit.py 的投影檔
     parser.add_argument("--out", required=True)  # 輸出資料夾
     parser.add_argument("--workers", type=int, default=10)  # 重播棋譜的工作行程數

@@ -3,9 +3,11 @@
 # 最多 32 局；從不用第 0 折）相對於 policy 的每局統計列與逐手特徵（scripts/pid_pol_extract.py）。
 #   pid_exp_probep_x.sh [起始分片，預設 0] [分片總數，預設 8]
 # 從 AI_CUP_2026-1 的工作目錄執行，8 張 GPU。有工作在執行它時不要修改；主體是一個函式，在最後一行呼叫。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local R2=/home/u2507115/BK_AICUP_2026-2 B=/work/u2507115/pid_v2/probeb D=/work/u2507115/pid_v2/probep  # 儲存庫、探針 B 與輸出的位置
+  local R2=${AICUP2_ROOT} B=${AICUP_WORK}/pid_v2/probeb D=${AICUP_WORK}/pid_v2/probep  # 儲存庫、探針 B 與輸出的位置
   mkdir -p $D  # 建立輸出資料夾
   bash $R2/scripts/nano4/shards_offset.sh 8 "${1:-0}" "${2:-8}" python -I $R2/scripts/pid_pol_extract.py --keys $B/keys.txt --proj $B/proj.npz --out $D --workers 10  # 8 張 GPU 抽每局統計列（rows）與三份逐手特徵
   local rc=$?  # 抽取的結果碼

@@ -55,6 +55,8 @@ AICUP1 = Path.cwd()  # 須從 AI_CUP_2026-1 的根目錄執行
 sys.path[:0] = [str(AICUP1 / "src"), str(AICUP1 / "scripts/m_series")]  # 讓 m88_seqid 與 o26_parallel_forward 可被匯入
 import m88_seqid as M  # noqa: E402  棋力 session 的 M90 模型與分段檔讀取函式（唯讀匯入）
 
+WORK_ROOT = Path(os.environ.get("AICUP_WORK", "/work/u2507115"))  # 叢集上不放進儲存庫的大型檔案根目錄；可用環境變數 AICUP_WORK 覆寫
+
 T = M.T_MAX  # 每局最多讀前 256 手
 PROTO_GAMES = 16  # 評估用原型：每位玩家最多取這麼多局訓練棋局（固定的選擇）
 
@@ -279,7 +281,7 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
     parser = argparse.ArgumentParser(description=doc.split("\n")[0])  # 以呼叫端模組說明的第一行當描述
     parser.add_argument("--net", type=int, required=True, help="1-4: the fold left out (never sees its players); -1: folds 1-4")  # 留出的折（1–4，不看其玩家）；-1 = 不留出，用第 1–4 折訓練（--all-folds 時含第 0 折）
     parser.add_argument("--tag", required=True)  # 檢查點與紀錄的標記
-    parser.add_argument("--out", default="/work/u2507115/pid_v2/seqnet")  # 檢查點輸出資料夾
+    parser.add_argument("--out", default=str(WORK_ROOT / "pid_v2/seqnet"))  # 檢查點輸出資料夾
     parser.add_argument("--steps", type=int, default=25000)  # 訓練步數
     parser.add_argument("--horizon", type=int, default=None, help="cosine horizon (default: --steps)")  # 餘弦排程降到零的步數
     parser.add_argument("--drop", type=float, default=0.1)  # dropout 比例

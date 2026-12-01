@@ -6,13 +6,15 @@
 #   ext_fox_rebuild.sh d      scale2_top（208 個分段檔）與 scale2_5d（248 個分段檔）   （51 分）
 # 最後對照選取檔清點分段檔數與局數。從 AI_CUP_2026-1 的工作目錄執行，8 張 GPU。
 # 有工作在執行它時不要修改。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local R2=/home/u2507115/BK_AICUP_2026-2 X=/work/u2507115/ext_fox which=$1 rc=0 spec name sel rng  # 儲存庫與外部資料的位置、要重建哪一批
+  local R2=${AICUP2_ROOT} X=${AICUP_WORK}/ext_fox which=$1 rc=0 spec name sel rng  # 儲存庫與外部資料的位置、要重建哪一批
   local H=$X/ext_ply_home  # 重建的目的地（data/ext_ply 連結指向這裡）
   mkdir -p "$H"  # 確保目的地存在
   [ "$(readlink -f $R2/data/ext_ply)" = "$H" ] || { echo "$R2/data/ext_ply does not point to $H"; return 1; }  # 確認訓練讀的連結確實指向這裡
-  df -h /work/u2507115 | tail -1  # 先記下 /work 的剩餘空間
+  df -h ${AICUP_WORK} | tail -1  # 先記下 /work 的剩餘空間
   local jobs=()  # 這次要抽取的各批：名稱、選取檔、列範圍
   case "$which" in  # 依參數決定重建哪一批
     c) jobs=("scale1_c $X/scale1/select.csv --start 700000 --stop 977750") ;;  # scale1 的第三段（原工作 769445）
@@ -41,7 +43,7 @@ print(f"{out}: {len(files)} parts, {len(got)} games ({len(set(got.tolist()))} di
 sys.exit(0 if files and len(got) == len(set(got.tolist())) and miss < 0.01 * len(want) else 1)
 EOF
   done  # 結束各批
-  du -sh "$H"/* 2> /dev/null; df -h /work/u2507115 | tail -1  # 回報各資料夾大小與剩餘空間
+  du -sh "$H"/* 2> /dev/null; df -h ${AICUP_WORK} | tail -1  # 回報各資料夾大小與剩餘空間
   return $rc  # 任何一批失敗就回傳非零
 }  # 結束 main
 main "$@"; exit $?  # 執行主流程並以它的結果結束

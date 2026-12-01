@@ -7,9 +7,10 @@
 #     o62F o66F o70F 同 o44F；o60F o61F o63F o64F o65F o67F o68F o69F o71F 同 o45F（METHOD_NOTES 2.220、2.229）
 #     o53KF / o56KF              o53 在 50,000 步／o56 在 45,000 步的「快照」（ckpt_-1_<tag>k50e.pt / k45e.pt）
 # 其他家族：不建任何連結，只清點現有的連結。只建連結（同一資料夾內名稱的 ln -sf）。
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local SN=/work/u2507115/pid_v2/seqnet f b sfx i k n rc=0  # 檢查點資料夾與迴圈變數
+  local SN=${AICUP_WORK}/pid_v2/seqnet f b sfx i k n rc=0  # 檢查點資料夾與迴圈變數
   for f in "$@"; do  # 逐一處理每個家族
     b=${f%F}; sfx=""  # 基底標籤（去掉結尾的 F）；快照後綴預設為空
     case "$f" in o53KF) b=o53; sfx=k50 ;; o56KF) b=o56; sfx=k45 ;; esac  # 兩個快照家族改指向快照檢查點

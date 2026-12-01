@@ -6,9 +6,10 @@
 #   3. scripts/nano4/pid_exp_compfile.sh <名稱> <要比較的檔>   -> results/final/not_for_upload/pid_<name>_a2k_p3.csv
 #   pid_exp_f0_files_w.sh <名稱>=<組成> <權重文件> [<upload/ 內要比較的檔>]
 # 一個檔只有在它的候選組成通過規則之後，才以人工放進 upload/。從 AI_CUP_2026-1 的工作目錄執行。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local R2=/home/u2507115/BK_AICUP_2026-2 c=$1 w=$2 cmp=${3:-pid_v2fin9_w_a2k_p3.csv} n  # 名稱=組成、權重文件、比較檔（預設為當時的定案檔）
+  local R2=${AICUP2_ROOT} c=$1 w=$2 cmp=${3:-pid_v2fin9_w_a2k_p3.csv} n  # 名稱=組成、權重文件、比較檔（預設為當時的定案檔）
   n=${c%%=*}  # 取出等號前的文件名稱
   [ -s $R2/results/pid_fusion_$w.json ] || { echo "no weights document $w"; return 1; }  # 權重文件必須存在
   [ -e $R2/results/pid_fusion_$n.json ] && { echo "document $n exists already"; return 1; }  # 不覆蓋已存在的融合文件

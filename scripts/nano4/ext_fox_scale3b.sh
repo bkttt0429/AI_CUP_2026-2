@@ -10,9 +10,12 @@
 #   sup <起始分片>     第二套特徵（js），32 個分片中的 8 個 -> ~/BK_AICUP_2026-2/data/supj_ext/scale3b
 #   check                 三個特徵庫的分段檔數與局數對照選取檔
 # 從 AI_CUP_2026-1 的工作目錄執行。有工作在執行它時不要修改。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
+: "${AICUP_WORK:=/work/u2507115}"  # 不放進儲存庫的大型檔案（檢查點、特徵）的根目錄；可用環境變數 AICUP_WORK 覆寫
+: "${AICUP_HOME:=/home/u2507115}"  # 叢集上的家目錄；可用環境變數 AICUP_HOME 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local X=/work/u2507115/ext_fox R2=/home/u2507115/BK_AICUP_2026-2 P=/work/u2507115/pid_v2/probep mode=$1 r s NAME=scale3b  # 外部資料、儲存庫與投影檔的位置；階段；這批的名稱
+  local X=${AICUP_WORK}/ext_fox R2=${AICUP2_ROOT} P=${AICUP_WORK}/pid_v2/probep mode=$1 r s NAME=scale3b  # 外部資料、儲存庫與投影檔的位置；階段；這批的名稱
   local PY="$X/tools_venv/bin/python -I" FOLDERS="3d 1d 1k 3k 4k"  # 匯入與選取用的獨立工具環境；這批的五個段位資料夾
   local PLY_W=$X/$NAME/ply PLY_H=$R2/data/ext_ply2/$NAME SUP_H=$R2/data/supj_ext/$NAME SEL=$X/$NAME/select.csv  # 兩處逐手特徵庫、第二套特徵庫與選取檔
   case "$mode" in  # 依階段分派
@@ -21,7 +24,7 @@ main() {  # 主體包成函式，bash 會先讀完整個函式再執行
       [ -d "$X/raw_$r" ] || { echo "no $X/raw_$r"; return 1; }  # 壓縮檔必須已經下載
       $PY $R2/scripts/ext_fox_ingest.py --stage ingest --archives $X/raw_$r --out $X/parts_$r || { echo "ingest of $r FAILED (archives kept)"; return 1; }  # 壓縮檔 -> 精簡分段檔；失敗時保留壓縮檔
       rm -rf "$X/raw_$r"  # 匯入成功後刪除壓縮檔以省空間
-      echo "$r: parts $(du -sh $X/parts_$r | cut -f1); work free $(df -BM --output=avail /work/u2507115 | tail -1)" ;;  # 回報分段檔資料夾的大小與 /work 剩餘空間
+      echo "$r: parts $(du -sh $X/parts_$r | cut -f1); work free $(df -BM --output=avail ${AICUP_WORK} | tail -1)" ;;  # 回報分段檔資料夾的大小與 /work 剩餘空間
     select)  # 重疊閘門通過後選取帳號與棋局
       local parts=() named=() gate=$R2/results/final/ext_fox_overlap_$NAME.json probe=$R2/results/final/ext_fox_match_$NAME.json hits same  # 分段檔資料夾清單、閘門與命中描述的輸出檔
       for r in $FOLDERS; do [ -d "$X/parts_$r" ] || { echo "no parts of $r"; return 1; }; parts+=("$X/parts_$r"); named+=("$r=$X/parts_$r"); done  # 五個資料夾都必須已匯入
@@ -40,18 +43,18 @@ print(sum(1 for x in d if x['whole_record_equal'] or x['moves_equal_from_start']
       $PY $R2/scripts/ext_fox_select.py --joint --by-account --parts "${named[@]}" --skip $X/pilot/select.csv $X/scale1/select.csv $X/scale2_top/select.csv $X/scale2_5d/select.csv --accounts "${ACCOUNTS:-90000}" --games 8 --need 12 --seed 5 --out $X/$NAME || return 1  # 跨資料夾合併選帳號：排除先前四次選取，每人 8 局
       rm -rf "${parts[@]}"  # 選完刪除精簡分段檔
       echo "selection: $(($(wc -l < $SEL) - 1)) games, $(du -sh $SEL | cut -f1); $(head -c 600 $X/$NAME/select.json | tr '\n' ' ')"  # 回報選取的局數、檔案大小與摘要開頭
-      df -h /work/u2507115 /home/u2507115 | tail -2 ;;  # 回報兩處的剩餘空間
+      df -h ${AICUP_WORK} ${AICUP_HOME} | tail -2 ;;  # 回報兩處的剩餘空間
     ply)  # 抽逐手主幹向量
       local out=$PLY_W; [ "${3:-work}" = home ] && out=$PLY_H  # 依第三個參數寫到 /work 或 /home
       [ -s "$SEL" ] || { echo "no selection"; return 1; }  # 需要選取檔
       mkdir -p "$out"  # 建立輸出資料夾
       bash $R2/scripts/nano4/shards_offset.sh 8 "$2" 48 python -I $R2/scripts/pid_ext_ply_extract.py --workers 10 --compress --select $SEL --out "$out" || { echo "a shard failed"; return 1; }  # 本工作跑 48 個分片中的 8 個，壓縮寫出
-      echo "parts in $out: $(ls $out | grep -c '[0-9]\.npz$'), $(du -sh $out | cut -f1)"; df -h /work/u2507115 /home/u2507115 | tail -2 ;;  # 回報分段檔數、大小與剩餘空間
+      echo "parts in $out: $(ls $out | grep -c '[0-9]\.npz$'), $(du -sh $out | cut -f1)"; df -h ${AICUP_WORK} ${AICUP_HOME} | tail -2 ;;  # 回報分段檔數、大小與剩餘空間
     sup)  # 抽第二套特徵
       [ -s "$SEL" ] || { echo "no selection"; return 1; }  # 需要選取檔
       mkdir -p "$SUP_H"  # 建立輸出資料夾
       bash $R2/scripts/nano4/shards_offset.sh 8 "$2" 32 python -I $R2/scripts/pid_sup_ply_extract.py --select $SEL --max-plies 256 --proj $P/proj3.npz --scalars --stats $P/stats_js.npz --workers 10 --compress --out $SUP_H || { echo "a shard failed"; return 1; }  # 32 個分片中的 8 個：聯合投影＋純量，沿用探針特徵庫的尺度
-      echo "parts in $SUP_H: $(ls $SUP_H | grep -c '[0-9]\.npz$'), $(du -sh $SUP_H | cut -f1)"; df -h /work/u2507115 /home/u2507115 | tail -2 ;;  # 回報分段檔數、大小與剩餘空間
+      echo "parts in $SUP_H: $(ls $SUP_H | grep -c '[0-9]\.npz$'), $(du -sh $SUP_H | cut -f1)"; df -h ${AICUP_WORK} ${AICUP_HOME} | tail -2 ;;  # 回報分段檔數、大小與剩餘空間
     check)  # 核對三個特徵庫
       python -I - "$SEL" "$PLY_W" "$PLY_H" "$SUP_H" <<'EOF'  # 核對：缺逐手特徵或缺第二套特徵列的選取局都要少於 0.1%
 import csv, glob, sys

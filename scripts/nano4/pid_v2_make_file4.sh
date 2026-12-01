@@ -6,8 +6,9 @@
 #               （獨立抽樣：1/6；估計 0.014 [0.001, 0.062]；0.05 = 保守的設定）。"none" = 不用先驗
 #               （必須與 pid_v2_make_file2.sh 的檔逐位元相同）
 # 印出這個檔和定案檔（pid_v2o13c_9s.csv）以及選用的比較檔的差異。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
 set -euo pipefail  # 任何錯誤即中止，未定義變數即報錯，管線中任一步失敗即算失敗
-R2=/home/u2507115/BK_AICUP_2026-2  # 儲存庫位置
+R2=${AICUP2_ROOT}  # 儲存庫位置
 doc=$1; name=$2; lam=$3; tau=$4; w3=$5; temp=${6:-1.6}; cmp=${7:-}  # 文件、檔名、配對參數、先驗機率與溫度、比較檔
 out=$R2/results/submission_${name%.csv}/submission_player.csv  # 預測程式的輸出位置
 opts=(--assign big --big-lam "$lam" --big-tau "$tau")  # 多局題：軟性配對＋Sinkhorn 價格

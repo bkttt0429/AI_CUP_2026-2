@@ -5,9 +5,10 @@
 # 只有在它的候選組成通過規則之後，才以人工搬回 upload/。
 #   pid_exp_compfile.sh <文件> [<要比較的檔，在 upload/ 內> ...]
 # 從 AI_CUP_2026-1 的工作目錄執行。有工作在執行它時不要修改。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
 set -uo pipefail  # 未定義變數即報錯，管線中任一步失敗即算失敗
 main() {  # 主體包成函式，bash 會先讀完整個函式再執行
-  local R2=/home/u2507115/BK_AICUP_2026-2 n=$1 f rc=0  # 儲存庫位置、融合文件名稱與結果碼
+  local R2=${AICUP2_ROOT} n=$1 f rc=0  # 儲存庫位置、融合文件名稱與結果碼
   shift  # 其餘參數是要比較的檔
   local N=$R2/results/final/not_for_upload  # 通過規則之前存放檔案的資料夾
   mkdir -p $N  # 確保資料夾存在

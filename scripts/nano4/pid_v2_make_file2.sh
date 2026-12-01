@@ -4,8 +4,9 @@
 #     lam      以這個懲罰值做軟性配對（到目前為止的提交檔：1）       hard   硬性的一對一配對
 #     tau      以這個溫度計算 Sinkhorn 價格；給 lam 時第一名取軟性配對的結果，給 "none" 時只用 Sinkhorn
 # 印出這個檔和定案檔（pid_v2o13c_9s.csv，自 2026-11-15 04:32 起）以及再前一個檔的差異。
+: "${AICUP2_ROOT:=/home/u2507115/BK_AICUP_2026-2}"  # 玩家辨識儲存庫（AI_CUP_2026-2）在叢集上的位置；可用環境變數 AICUP2_ROOT 覆寫
 set -euo pipefail  # 任何錯誤即中止，未定義變數即報錯，管線中任一步失敗即算失敗
-R2=/home/u2507115/BK_AICUP_2026-2  # 儲存庫位置
+R2=${AICUP2_ROOT}  # 儲存庫位置
 doc=$1  # 融合文件名稱（results/pid_fusion_<doc>.json）
 name=$2  # 上傳檔名
 lam=$3  # 軟性配對的懲罰值，或 hard／none

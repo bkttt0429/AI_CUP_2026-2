@@ -82,7 +82,7 @@ bash tools/run_checks.sh --all
 ## 9. 專案慣例
 
 - 環境：本儲存庫沒有自己的環境。在並排的 AI_CUP_2026-1 依 README 第 2 節取得兩個前置檔案、執行 `bash scripts/nano4/setup.sh` 建立 `.venv`，並轉換 Human SL 檢查點；所有程式從 AI_CUP_2026-1 的根目錄、以該 `.venv` 執行；`aicup_pid.paths` 會自動找到並排的 AI_CUP_2026-1，也可用環境變數 `AICUP1_ROOT` 指定。沒有 `.venv` 時，`tools/run_checks.sh` 以結束碼 2 回報未完成。
-- 計算：國網 nano4 的所有計算（含 pytest、分析與語法樹比對）一律以 AI_CUP_2026-1 的 `sbatch scripts/nano4/run.sbatch <指令>` 送到計算節點；登入節點只做編輯、送件與查詢。`scripts/nano4/` 的啟動腳本與 `scripts/` 部分程式的預設路徑含本隊叢集上的絕對路徑（見 README 第 2 節），在其他環境執行時要改成自己的路徑。
+- 計算：國網 nano4 的所有計算（含 pytest、分析與語法樹比對）一律以 AI_CUP_2026-1 的 `sbatch scripts/nano4/run.sbatch <指令>` 送到計算節點；登入節點只做編輯、送件與查詢。`scripts/nano4/` 的啟動腳本與 `scripts/` 部分程式的預設路徑是本隊叢集上的位置（見 README 第 2 節）；每個檔只在開頭定義一次，在其他環境執行時用環境變數覆寫：`AICUP_WORK`（大型檔案的根目錄，預設 `/work/u2507115`）、`AICUP2_ROOT`（本儲存庫，預設 `/home/u2507115/BK_AICUP_2026-2`）。新程式不要再把叢集的絕對路徑寫在程式中間。
 - 目錄：
   - `src/aicup_pid/`：玩家辨識套件（統計成分、融合、配對、序列網路的資料處理）。
   - `scripts/`：最終流程的程式（特徵抽取、外部資料、序列網路訓練、題池微調、預測與合併）。
