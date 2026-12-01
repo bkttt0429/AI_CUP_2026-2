@@ -50,8 +50,8 @@ def replay_external(task):  # 外部棋譜的重播，失敗時當成沒有手
     return d  # 回傳 (key, bins, globs, pos, mover, t)
 
 
-def main(argv=None):  # 抽取一個分片的逐手有監督特徵
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+def add_extract_arguments(parser):  # 加入逐手特徵抽取的命令列選項
+    """main 的第一段：加入有監督逐手特徵抽取的命令列選項（棋局來源、投影檔、輸出、分片與量化壓縮等）；沒有回傳值。"""
     parser.add_argument("--keys", default=None, help="training game keys (text file)")  # 訓練棋局鍵的清單
     parser.add_argument("--pools", default=None, help="instead of --keys: the official pools of this tests folder - "  # 改抽官方題池的棋局
         "every game of the added pools, and the games of the original pools that have per-ply vectors in --original-ply"  # 說明後半：新增池的全部棋局與原題池有逐手向量的棋局
@@ -81,16 +81,10 @@ def main(argv=None):  # 抽取一個分片的逐手有監督特徵
         help="write the parts deflate-compressed (np.load reads them the same; METHOD_NOTES 2.164)")  # 說明：deflate 壓縮，np.load 的讀法不變
     parser.add_argument("--out2", default=None, help="with --scalars and float parts: also write the same parts "  # 同時寫一份不含純量的儲存
         "WITHOUT the scalars here (two stores from one pass)")  # 說明後半：一次抽取寫出兩份儲存
-    args = parser.parse_args(argv)  # 解析參數
-    global MAX_T  # 工作行程讀的是模組層級的 MAX_T
-    MAX_T = args.max_plies if args.select else 0  # 只對外部棋局截手數
-    start_time = time.time()  # 計時起點
-    P = np.load(args.proj)  # 讀入投影檔
-    proj_mean, proj_std, proj_matrix = P["mu"].astype(np.float32), P["sd"].astype(np.float32), P["W"].astype(np.float32)  # 標準化參數與投影矩陣
-    blocks = [str(b) for b in P["blocks"]] if "blocks" in P.files else ["g", "x"]  # 投影檔記錄的區塊（沒記錄時為 g、x）；"e"：policy 預期的落點向量
-    use_pol = "e" in blocks or args.scalars  # 需要 policy 時改走 policy_vectors
-    out = Path(args.out)  # 輸出資料夾
-    out.mkdir(parents=True, exist_ok=True)  # 確保存在
+
+
+def collect_game_tasks(args, start_time):  # 依來源決定要抽取哪些棋局
+    """main 的第二段：依來源（官方題池、外部挑選檔或訓練棋局鍵清單）決定要抽取的棋局；回傳排序後的棋局鍵 keys 與棋局鍵對應棋譜和顏色的 tasks_all（訓練棋局時為 None）。"""
     tasks_all = None  # 棋局鍵 -> (棋譜, 顏色)；訓練棋局則為 None（之後依鍵讀取）
     if args.pools:  # 官方題池
         import glob  # 列出原題池的逐手向量檔
@@ -118,6 +112,23 @@ def main(argv=None):  # 抽取一個分片的逐手有監督特徵
     else:  # 訓練棋局
         keys = sorted(set(pid_trunk.read_keys(args.keys))  # 去掉要略過的棋局
             - (set(pid_trunk.read_keys(args.skip_keys)) if args.skip_keys else set()))  # 有 --skip-keys 時減去其中的鍵
+    return keys, tasks_all  # 排序後的棋局鍵與其棋譜對照
+
+
+def main(argv=None):  # 抽取一個分片的逐手有監督特徵
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+    add_extract_arguments(parser)  # 定義這支抽取程式的全部選項
+    args = parser.parse_args(argv)  # 解析參數
+    global MAX_T  # 工作行程讀的是模組層級的 MAX_T
+    MAX_T = args.max_plies if args.select else 0  # 只對外部棋局截手數
+    start_time = time.time()  # 計時起點
+    P = np.load(args.proj)  # 讀入投影檔
+    proj_mean, proj_std, proj_matrix = P["mu"].astype(np.float32), P["sd"].astype(np.float32), P["W"].astype(np.float32)  # 標準化參數與投影矩陣
+    blocks = [str(b) for b in P["blocks"]] if "blocks" in P.files else ["g", "x"]  # 投影檔記錄的區塊（沒記錄時為 g、x）；"e"：policy 預期的落點向量
+    use_pol = "e" in blocks or args.scalars  # 需要 policy 時改走 policy_vectors
+    out = Path(args.out)  # 輸出資料夾
+    out.mkdir(parents=True, exist_ok=True)  # 確保存在
+    keys, tasks_all = collect_game_tasks(args, start_time)  # 整理出本次要處理的棋局清單
     quant_stats = np.load(args.stats) if args.stats else None  # 量化用的尺度（沒有則寫 float16）
     mine = keys if args.select else keys[args.shard::args.nshards]  # 本分片的棋局（外部棋局已依雜湊分好）
     parts = [mine[i:i + args.part_size] for i in range(0, len(mine), args.part_size)]  # 每 --part-size 局一段

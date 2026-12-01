@@ -83,71 +83,8 @@ def train(rows, arows, cfg, log):  # 訓練一個玩家嵌入
     return m  # 回傳模型
 
 
-def main(argv=None):  # 命令列進入點
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
-    parser.add_argument("--store", nargs="+", required=True)  # 訓練棋局的每局主幹列資料夾
-    parser.add_argument("--aug-store", nargs="*", default=[])  # 隨機棋盤對稱版本的列（資料擴增）
-    parser.add_argument("--old-official", default=str(ROOT / "data" / "tests"))  # 10-30 版舊官方檔的資料夾
-    parser.add_argument("--old-store", nargs="+", default=[str(ROOT / "data" / "trunk" / "official")])  # 舊官方棋局的主幹列
-    parser.add_argument("--pools", nargs="+", default=["1,2", "3,4"])  # 兩組折對
-    parser.add_argument("--steps", type=int, default=3000)  # 嵌入的訓練步數
-    parser.add_argument("--min-games", type=int, default=8)  # 玩家進入訓練所需的最少列數
-    parser.add_argument("--workers", type=int, default=1)  # 解析棋譜的平行行程數
-    parser.add_argument("--n-boot", type=int, default=2000)  # bootstrap 次數
-    parser.add_argument("--model-dir", default=None)  # 保存各題池嵌入的資料夾
-    parser.add_argument("--out", required=True)  # 結果 JSON
-    parser.add_argument("--fusion-out", default=None)  # f3oreft_embx 的融合文件
-    parser.add_argument("--final-model-out", default=None,  # 最終 embx 的權重檔
-        help="repo-relative path (recorded in the fusion document as emb_model_official)")  # 說明：相對儲存庫的路徑，記入融合文件
-    parser.add_argument("--fusion-out-plain", default=None,  # 主線＋只用訓練玩家訓練之 emb 的融合文件
-        help="fusion document of main + emb trained on training players only (no official game)")  # 說明：主線加只用訓練玩家的 emb，不含官方棋局
-    parser.add_argument("--final-plain-model-out", default=None,  # 只用第 1-4 折訓練的最終嵌入
-        help="repo-relative path of the training-only embedding (folds 1-4), recorded in --fusion-out-plain")  # 說明：相對儲存庫的路徑，記入 --fusion-out-plain
-    args = parser.parse_args(argv)  # 解析參數
-    start_time = time.time()  # 計時起點
-    log = print  # 紀錄直接印出
-    ecfg = {"steps": args.steps, "min_games": args.min_games, "seed": 0}  # 嵌入的訓練設定
-    defaults = argparse.Namespace(n_players=pools.N_CANDIDATES, cand_games=pools.CAND_GAMES,  # 給 pid_ref_cv.run_pool 的題池參數（同其預設）
-        seed=0, order="shuffle", max_questions=0, workers=args.workers,  # 種子、切分順序、題數上限與平行行程數
-                                  ref_min_black=30, ref_cap=40)  # 參考玩家的執黑局數門檻與局數上限
-    cfg = {"depth": 12, "alpha": 2.0, "beta": 5.0, "shrink": 0.1, "local_alpha": 2.0,  # 各成分的設定（同 pid_ref_cv.py 的預設）
-        "local_beta": 5.0, "local_start": 12, "orient_alpha": 2.0,  # 局部棋形的 beta、起始手與方向的 alpha
-           "orient_beta": 5.0, "orient_depth": 12, "orient_raw": 1, "ref_alpha": 2.0,  # 方向與參考玩家成分
-           "ref_beta": 5.0, "ref_min_black": 30, "ref_cap": 40, "ref_orient_raw": 2,  # 參考玩家的 beta、最少黑棋局數、每人局數上限與方向設定
-           "ref_seed": 0, "trunk_feats": "all", "trunk_shrink": 0.1}  # 參考玩家的種子；主幹成分用全部 256 維、收縮 0.1
-    specs = parse_pools(args.pools)  # 解析題池設定
-    if len(specs) != 2 or any(0 in f for f in specs):  # 必須正好兩組折對且不含第 0 折
-        print("give exactly two fold pairs without fold 0", file=sys.stderr)  # 說明原因
-        return 2  # 以結束碼 2 結束
-    store, aug = load_store(*args.store), (load_store(*args.aug_store) if args.aug_store else {})  # 讀入主幹列與擴增列
-    old = old_official_rows(args.old_official, load_store(*args.old_store))  # 舊官方題池玩家的列
-    log(f"stores: {len(store)} training rows, {len(aug)} augmentation rows, {len(old)} old official players "  # 回報資料量
-        f"({sum(len(v) for v in old.values())} rows); "  # 訊息中段：舊官方玩家的總列數
-        f"device {'cuda' if torch.cuda.is_available() else 'cpu'}", flush=True)  # 與使用的裝置
-    folds_df = pd.read_csv(FOLDS_CSV, dtype={"player_id": str})  # 玩家分折表
-    games = pools.black_games(aicup_pid.TRAIN_DIR)  # 訓練集所有的執黑棋局
-    if args.model_dir:  # 要保存各題池的嵌入時
-        Path(args.model_dir).mkdir(parents=True, exist_ok=True)  # 建立資料夾
-    runs = []  # 各題池的結果
-    for pool_index, pool_folds in enumerate(specs):  # 逐題池處理
-        pool_run = pid_ref_cv.run_pool(games, folds_df, pool_folds, specs[1 - pool_index], defaults, cfg)  # 五個成分（參考玩家取自另一組折對）
-        model = fit_trunk(pool_run["by_player"], store, cfg)  # 在候選人的主幹列上擬合主幹成分
-        if model.players != pool_run["players"]:  # 候選人順序必須一致
-            raise ValueError("candidate order differs")  # 否則分數矩陣的欄會錯位
-        pool_run["S"]["trunk"] = score_trunk(model, pool_run["q_keys"], store)  # 主幹成分的分數矩陣
-        rows, arows = training_rows(games, folds_df, specs[1 - pool_index], store, aug)  # 另一組折對玩家的訓練列
-        if set(rows) & set(pool_run["by_player"]):  # 題池玩家不可出現在訓練集
-            raise ValueError("a pool player is in the embedding's training set")  # 發現就中止
-        tag = "p" + "".join(map(str, pool_folds))  # 題池代號，用於檔名
-        for name, extra in (("emb", {}), ("embx", old)):  # 兩種變體：只用訓練玩家／再加舊官方題池玩家
-            log(f"pool {pool_folds}: training {name} on folds {specs[1 - pool_index]}"  # 回報正在訓練的變體
-                + (" + old official pools" if extra else ""), flush=True)  # 有額外資料時加註舊官方題池，立即輸出
-            embed_model = train({**rows, **extra}, {**arows, **extra}, ecfg, log)  # 訓練嵌入
-            pool_run["S"][name] = score_embed(embed_model, pool_run["by_player"], pool_run["q_keys"], store)  # 嵌入成分的分數矩陣
-            pool_run.setdefault("emb_history", {})[name] = embed_model.history  # 保存訓練歷程
-            if args.model_dir:  # 要保存時
-                torch.save(embed_model.state_dict(), Path(args.model_dir) / f"{name}_{tag}.pt")  # 寫出這個題池的嵌入
-        runs.append(pool_run)  # 收集題池結果
+def evaluate_and_write_results(runs, log, args, cfg, ecfg, start_time):  # 交叉評估各臂並寫出結果與融合文件
+    """main 的後半段：逐題池以另一題池擬合的權重評估各成分與融合，做事先指定與只回報的成對 bootstrap 比較，寫出結果 JSON，並視參數寫出兩種融合文件；沒有回傳值。"""
     comps_all = (*MAIN, "emb", "embx")  # 所有單一成分
     arms = (*comps_all, *[n for n, _ in FUSIONS])  # 所有要評估的臂
     results, per_q_all, pids_all, n_all = [], {c: [] for c in arms}, [], []  # 各題池結果、逐題分數、正解玩家、題目局數
@@ -221,6 +158,74 @@ def main(argv=None):  # 命令列進入點
         Path(args.fusion_out_plain).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
         Path(args.fusion_out_plain).write_text(to_json(doc, indent=1) + "\n")  # 寫出融合文件
         log(f"wrote {args.fusion_out_plain}: weights {np.round(fus.w, 4).tolist()}")  # 回報權重
+
+
+def main(argv=None):  # 命令列進入點
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
+    parser.add_argument("--store", nargs="+", required=True)  # 訓練棋局的每局主幹列資料夾
+    parser.add_argument("--aug-store", nargs="*", default=[])  # 隨機棋盤對稱版本的列（資料擴增）
+    parser.add_argument("--old-official", default=str(ROOT / "data" / "tests"))  # 10-30 版舊官方檔的資料夾
+    parser.add_argument("--old-store", nargs="+", default=[str(ROOT / "data" / "trunk" / "official")])  # 舊官方棋局的主幹列
+    parser.add_argument("--pools", nargs="+", default=["1,2", "3,4"])  # 兩組折對
+    parser.add_argument("--steps", type=int, default=3000)  # 嵌入的訓練步數
+    parser.add_argument("--min-games", type=int, default=8)  # 玩家進入訓練所需的最少列數
+    parser.add_argument("--workers", type=int, default=1)  # 解析棋譜的平行行程數
+    parser.add_argument("--n-boot", type=int, default=2000)  # bootstrap 次數
+    parser.add_argument("--model-dir", default=None)  # 保存各題池嵌入的資料夾
+    parser.add_argument("--out", required=True)  # 結果 JSON
+    parser.add_argument("--fusion-out", default=None)  # f3oreft_embx 的融合文件
+    parser.add_argument("--final-model-out", default=None,  # 最終 embx 的權重檔
+        help="repo-relative path (recorded in the fusion document as emb_model_official)")  # 說明：相對儲存庫的路徑，記入融合文件
+    parser.add_argument("--fusion-out-plain", default=None,  # 主線＋只用訓練玩家訓練之 emb 的融合文件
+        help="fusion document of main + emb trained on training players only (no official game)")  # 說明：主線加只用訓練玩家的 emb，不含官方棋局
+    parser.add_argument("--final-plain-model-out", default=None,  # 只用第 1-4 折訓練的最終嵌入
+        help="repo-relative path of the training-only embedding (folds 1-4), recorded in --fusion-out-plain")  # 說明：相對儲存庫的路徑，記入 --fusion-out-plain
+    args = parser.parse_args(argv)  # 解析參數
+    start_time = time.time()  # 計時起點
+    log = print  # 紀錄直接印出
+    ecfg = {"steps": args.steps, "min_games": args.min_games, "seed": 0}  # 嵌入的訓練設定
+    defaults = argparse.Namespace(n_players=pools.N_CANDIDATES, cand_games=pools.CAND_GAMES,  # 給 pid_ref_cv.run_pool 的題池參數（同其預設）
+        seed=0, order="shuffle", max_questions=0, workers=args.workers,  # 種子、切分順序、題數上限與平行行程數
+                                  ref_min_black=30, ref_cap=40)  # 參考玩家的執黑局數門檻與局數上限
+    cfg = {"depth": 12, "alpha": 2.0, "beta": 5.0, "shrink": 0.1, "local_alpha": 2.0,  # 各成分的設定（同 pid_ref_cv.py 的預設）
+        "local_beta": 5.0, "local_start": 12, "orient_alpha": 2.0,  # 局部棋形的 beta、起始手與方向的 alpha
+           "orient_beta": 5.0, "orient_depth": 12, "orient_raw": 1, "ref_alpha": 2.0,  # 方向與參考玩家成分
+           "ref_beta": 5.0, "ref_min_black": 30, "ref_cap": 40, "ref_orient_raw": 2,  # 參考玩家的 beta、最少黑棋局數、每人局數上限與方向設定
+           "ref_seed": 0, "trunk_feats": "all", "trunk_shrink": 0.1}  # 參考玩家的種子；主幹成分用全部 256 維、收縮 0.1
+    specs = parse_pools(args.pools)  # 解析題池設定
+    if len(specs) != 2 or any(0 in f for f in specs):  # 必須正好兩組折對且不含第 0 折
+        print("give exactly two fold pairs without fold 0", file=sys.stderr)  # 說明原因
+        return 2  # 以結束碼 2 結束
+    store, aug = load_store(*args.store), (load_store(*args.aug_store) if args.aug_store else {})  # 讀入主幹列與擴增列
+    old = old_official_rows(args.old_official, load_store(*args.old_store))  # 舊官方題池玩家的列
+    log(f"stores: {len(store)} training rows, {len(aug)} augmentation rows, {len(old)} old official players "  # 回報資料量
+        f"({sum(len(v) for v in old.values())} rows); "  # 訊息中段：舊官方玩家的總列數
+        f"device {'cuda' if torch.cuda.is_available() else 'cpu'}", flush=True)  # 與使用的裝置
+    folds_df = pd.read_csv(FOLDS_CSV, dtype={"player_id": str})  # 玩家分折表
+    games = pools.black_games(aicup_pid.TRAIN_DIR)  # 訓練集所有的執黑棋局
+    if args.model_dir:  # 要保存各題池的嵌入時
+        Path(args.model_dir).mkdir(parents=True, exist_ok=True)  # 建立資料夾
+    runs = []  # 各題池的結果
+    for pool_index, pool_folds in enumerate(specs):  # 逐題池處理
+        pool_run = pid_ref_cv.run_pool(games, folds_df, pool_folds, specs[1 - pool_index], defaults, cfg)  # 五個成分（參考玩家取自另一組折對）
+        model = fit_trunk(pool_run["by_player"], store, cfg)  # 在候選人的主幹列上擬合主幹成分
+        if model.players != pool_run["players"]:  # 候選人順序必須一致
+            raise ValueError("candidate order differs")  # 否則分數矩陣的欄會錯位
+        pool_run["S"]["trunk"] = score_trunk(model, pool_run["q_keys"], store)  # 主幹成分的分數矩陣
+        rows, arows = training_rows(games, folds_df, specs[1 - pool_index], store, aug)  # 另一組折對玩家的訓練列
+        if set(rows) & set(pool_run["by_player"]):  # 題池玩家不可出現在訓練集
+            raise ValueError("a pool player is in the embedding's training set")  # 發現就中止
+        tag = "p" + "".join(map(str, pool_folds))  # 題池代號，用於檔名
+        for name, extra in (("emb", {}), ("embx", old)):  # 兩種變體：只用訓練玩家／再加舊官方題池玩家
+            log(f"pool {pool_folds}: training {name} on folds {specs[1 - pool_index]}"  # 回報正在訓練的變體
+                + (" + old official pools" if extra else ""), flush=True)  # 有額外資料時加註舊官方題池，立即輸出
+            embed_model = train({**rows, **extra}, {**arows, **extra}, ecfg, log)  # 訓練嵌入
+            pool_run["S"][name] = score_embed(embed_model, pool_run["by_player"], pool_run["q_keys"], store)  # 嵌入成分的分數矩陣
+            pool_run.setdefault("emb_history", {})[name] = embed_model.history  # 保存訓練歷程
+            if args.model_dir:  # 要保存時
+                torch.save(embed_model.state_dict(), Path(args.model_dir) / f"{name}_{tag}.pt")  # 寫出這個題池的嵌入
+        runs.append(pool_run)  # 收集題池結果
+    evaluate_and_write_results(runs, log, args, cfg, ecfg, start_time)  # 評估、比較各臂後寫出結果檔
     if args.final_plain_model_out:  # 需要只用訓練玩家的最終嵌入時
         rows, arows = training_rows(games, folds_df, (1, 2, 3, 4), store, aug)  # 第 1-4 折全部玩家的列
         log("final emb: folds 1-4 only", flush=True)  # 回報

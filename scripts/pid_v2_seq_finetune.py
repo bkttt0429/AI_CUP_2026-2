@@ -196,9 +196,8 @@ def load_net(ckpt, state="best"):  # 載入一個基礎檢查點
     return net.cuda()  # 搬到 GPU
 
 
-def main(argv=None):  # 命令列進入點
-    global USE_DATA_PARALLEL  # --dp 要改全域旗標
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+def add_finetune_arguments(parser):  # 加入題池微調的命令列選項
+    """main 的第一段：加入題池微調的命令列選項（題池模式、網路與檢查點、步數與學習率、混入與留出、對稱視角等）；沒有回傳值。"""
     parser.add_argument("--mode", required=True, choices=("sim", "official", "oldsim", "orig"))  # 四種題池
     parser.add_argument("--side", choices=("pub", "priv"), default="pub", help="oldsim: which ORIGINAL pool")  # 原題池的哪一邊（oldsim／orig）
     parser.add_argument("--ply-original", default=str(WORK_ROOT / "pid_v2/ply_original"))  # 原題池候選人的逐手特徵
@@ -239,119 +238,64 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--mix-original", default=None, help="official mode: directory of "  # 混入同一邊原題池的候選人
         "scripts/pid_v2_ply_extract.py --original; the candidates of the ORIGINAL pool of the same side "  # 說明中段：--original 的輸出資料夾與同邊原題池的候選人
                                                            "(pub for pub2, priv for priv2; never the other side) fill half of every episode (METHOD_NOTES 2.54)")  # 說明文字的後半
-    args = parser.parse_args(argv)  # 解析參數
-    USE_DATA_PARALLEL = args.dp  # 設定全域旗標
-    t0 = time.time()  # 計時起點
-    log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附上經過秒數的紀錄函式
-    out = Path(args.out)  # 輸出資料夾
-    out.mkdir(parents=True, exist_ok=True)  # 不存在就建立
-    if args.mode == "sim":  # 訓練玩家的模擬題池
-        import aicup_pid  # 訓練資料的位置
-        from aicup_pid import v2  # 每局列與訓練棋局清單
-        from aicup_pid.paths import FOLDS_CSV  # 玩家分折表
-        from pid_v2_sim2 import build  # 與 pid_v2_sim2.py 相同的題池建法（該檔已封存於 experiments/，--mode sim 要兩個儲存庫都切到 tag pre-restructure-20261127）
-        games = v2.training_games(aicup_pid.TRAIN_DIR).merge(  # 訓練棋局標上所屬的折
-            pd.read_csv(FOLDS_CSV, dtype={"player_id": str})[["player_id", "fold"]], on="player_id")  # 以 player_id 併入玩家的折別表
-        rows = v2.load_side_rows(AICUP1)  # 每局列（決定哪些局可用）
-        npz_data = np.load(REPO_ROOT / "data" / "seq" / f"fold{args.fold}.npz")  # 該折已有序列向量的棋局
-        g = games[(games.fold == args.fold) & games.game_key.isin(rows.keys())  # 該折可用的棋局
-            & games.game_key.isin(set(npz_data["key"].astype(str)))]  # 且棋局鍵出現在 npz_data 的鍵中
-        cands, questions, _owner, _block, _sgfs, _info = build(g, args.seed)  # 建模擬題池
-        players = sorted(cands)  # 候選人排序
-        own = {k: i for i, p in enumerate(players) for k, _ in cands[p]}  # 候選棋局 → 候選人索引
-        need = set(own) | {k for q in questions for k, _ in q}  # 題池需要的全部棋局
-        files = [f for d in m88.DIRS for f in sorted((d / f"fold{args.fold}").glob("games_s*_p*.csv"))]  # 該折的逐手特徵分段檔
-        parts = {x: [] for x in ("key", "GL", "POS", "MOV", "LEN", "SUBJ")}  # 收集各欄
-        with mp.get_context("fork").Pool(12) as pool:  # 平行讀取分段檔
-            for batch_start in range(0, len(files), 48):  # 每次 48 個檔
-                for key, _pid, GL, POS, MOV, LEN, SUBJ in pool.map(m88.read_part,  # 讀成補齊後的陣列
-                        files[batch_start:batch_start + 48], chunksize=2):  # 每批 48 個分段檔，兩個一組派工
-                    keep_mask = np.array([k in need for k in key])  # 只留題池用到的局
-                    if keep_mask.any():  # 這個分段檔有需要的局
-                        for name, arr in (("key", key), ("GL", GL), ("POS", POS),  # 各欄
-                                ("MOV", MOV), ("LEN", LEN), ("SUBJ", SUBJ)):  # 執色、手數與主體顏色
-                            parts[name].append(arr[keep_mask])  # 收集
-        pool_arrays = {k: np.concatenate(x) for k, x in parts.items()}  # 串接成題池的陣列
-        if set(pool_arrays["key"].tolist()) != need:  # 有局沒有逐手向量
-            raise ValueError(f"{len(need) - len(set(pool_arrays['key'].tolist()))} pool games without per-ply vectors")  # 停下
-        tag, ckpt = (f"sim_f{args.fold}_s{args.seed}{args.tag}",  # 輸出名稱；用沒看過該折玩家的網路
-            Path(args.ckpt_dir) / f"ckpt_{args.fold}{args.ckpt_suffix}.pt")  # 檢查點：留出該折的網路
-    elif args.mode == "oldsim":  # aicup_pid.v2.original_sim 的模擬題池：只在其 10 局候選集上微調 -> oldsim_<side>_s<seed>_net<v><tag>_t<step>.npz
-        from aicup_pid import v2  # 只在原題池模擬時匯入 v2 模組（original_sim）
-        parts = {x: [] for x in ("key", "GL", "POS", "MOV", "LEN", "SUBJ")}  # 收集各欄
-        for part_path in sorted(glob.glob(f"{args.ply_original}/ply_*.npz")):  # 原題池候選人的逐手分段檔
-            if part_path.endswith(".tmp.npz"):  # 寫到一半的暫存檔
-                continue  # 略過
-            npz_data = np.load(part_path)  # 讀一個分段檔
-            key = npz_data["key"].astype(str)  # 棋局鍵
-            keep_mask = np.array([k.split(":")[2].startswith(args.side + "_g_") for k in key])  # 只留這一邊的候選棋局
-            if keep_mask.any():  # 有這一邊的局
-                for name in parts:  # 各欄
-                    parts[name].append(key[keep_mask] if name == "key" else npz_data[name][keep_mask])  # 收集
-        pool_arrays = {k: np.concatenate(x) for k, x in parts.items()}  # 串接
-        cands, _questions, _t, _s = v2.original_sim(Path(args.tests_dir)  # 切出模擬題池
-            / f"player_identification_candidates_{'public' if args.side == 'pub' else 'private'}.csv",  # 依 --side 選公開或私有的候選檔
-            set(pool_arrays["key"].tolist()), args.holdout_seed)  # 可用的棋局鍵與留出用的種子
-        players = sorted(cands)  # 候選人排序
-        own = {k: i for i, p in enumerate(players) for k, _ in cands[p]}  # 只有 10 局候選集算候選棋局
-        tag, ckpt = (f"oldsim_{args.side}_s{args.holdout_seed}_net{args.net}{args.tag}",  # 輸出名稱與檢查點
-            Path(args.ckpt_dir) / f"ckpt_{args.net}{args.ckpt_suffix}.pt")  # 檢查點：--net 指定的網路
-    elif args.mode == "orig":  # METHOD_NOTES 2.240：某一邊「真正的」原題池：在其候選人已存的棋局（ply_original）上微調，輸出這些棋局與該題池題目棋局的向量 -> orig_<side>_net<v><tag>_t<step>.npz
-        tagname = "public" if args.side == "pub" else "private"  # 檔名用的邊
-        cand_table = pd.read_csv(Path(args.tests_dir) / f"player_identification_candidates_{tagname}.csv",  # 原題池候選檔
-            dtype=str, keep_default_na=False)  # 全部當字串讀，空字串不轉成缺值
-        players = sorted(cand_table.player_id.unique())  # 候選人排序
-        pidx = {p: i for i, p in enumerate(players)}  # 候選人 → 索引
-        own_all = {f"c:{i}:{r.game_id}": pidx[r.player_id] for i, r in enumerate(cand_table.itertuples())}  # 每局候選棋局的擁有者
-        parts = {x: [] for x in ("key", "GL", "POS", "MOV", "LEN", "SUBJ")}  # 收集各欄
-        for part_path in (sorted(glob.glob(f"{args.ply_original}/ply_*.npz"))  # 候選人與題目棋局的分段檔
-                + sorted(glob.glob(f"{args.ply_origq}/ply_*.npz"))):  # 再接上題目棋局的分段檔
-            if part_path.endswith(".tmp.npz"):  # 寫到一半的暫存檔
-                continue  # 略過
-            npz_data = np.load(part_path)  # 讀一個分段檔
-            key = npz_data["key"].astype(str)  # 棋局鍵
-            keep_mask = np.array([(k in own_all and k.split(":")[2].startswith(args.side + "_g_"))  # 這一邊的候選棋局與題目棋局
-                    or k.startswith(f"q:{args.side}_q_") for k in key])  # 或是這一邊的題目棋局
-            if keep_mask.any():  # 有需要的局
-                for name in parts:  # 各欄
-                    parts[name].append(key[keep_mask] if name == "key" else npz_data[name][keep_mask])  # 收集
-        pool_arrays = {k: np.concatenate(x) for k, x in parts.items()}  # 串接
-        own = {k: own_all[k] for k in pool_arrays["key"].tolist() if k in own_all}  # 有逐手特徵的候選棋局
-        assert len(set(own.values())) == len(players), "a candidate of the original pool has no stored game"  # 每位候選人至少要有一局
-        assert (int(sum(k.startswith("q:") for k in pool_arrays["key"].tolist()))  # 必須有題目棋局
-            > 0), "no question game of the original pool: run pid_v2_ply_extract.py --original-questions"  # 數量須大於 0，訊息附上補救指令
-        tag, ckpt = (f"orig_{args.side}_net{args.net}{args.tag}",  # 輸出名稱與檢查點
-            Path(args.ckpt_dir) / f"ckpt_{args.net}{args.ckpt_suffix}.pt")  # 檢查點：--net 指定的網路
-    else:  # official：官方新增池
-        tagname = "public" if args.pool == "pub2" else "private"  # 檔名用的邊
-        cand_table = pd.read_csv(Path(args.tests_dir) / f"player_identification_candidates2_{tagname}.csv",  # 新增池候選檔
-            dtype=str, keep_default_na=False)  # 全部當字串讀，空字串不轉成缺值
-        players = sorted(cand_table.player_id.unique())  # 候選人排序
-        pidx = {p: i for i, p in enumerate(players)}  # 候選人 → 索引
-        own = {f"c:{i}:{r.game_id}": pidx[r.player_id] for i, r in enumerate(cand_table.itertuples())}  # 候選棋局 → 擁有者
-        parts = {x: [] for x in ("key", "GL", "POS", "MOV", "LEN", "SUBJ")}  # 收集各欄
-        for part_path in sorted(glob.glob(f"{args.ply_dir}/ply_*.npz")):  # 新增池的逐手分段檔
-            if part_path.endswith(".tmp.npz"):  # 寫到一半的暫存檔
-                continue  # 略過
-            npz_data = np.load(part_path)  # 讀一個分段檔
-            key = npz_data["key"].astype(str)  # 棋局鍵
-            keep_mask = np.array([(k in own) or k.startswith(f"q:{args.pool}_") for k in key])  # 這個題池的候選棋局與題目棋局
-            if keep_mask.any():  # 有需要的局
-                for name in parts:  # 各欄
-                    parts[name].append(key[keep_mask] if name == "key" else npz_data[name][keep_mask])  # 收集
-        pool_arrays = {k: np.concatenate(x) for k, x in parts.items()}  # 串接
-        tag, ckpt = (f"official_{args.pool}_net{args.net}{args.tag}",  # 輸出名稱與檢查點
-            Path(args.ckpt_dir) / f"ckpt_{args.net}{args.ckpt_suffix}.pt")  # 檢查點：--net 指定的網路
-        if args.holdout:  # 擬題池模式
-            from aicup_pid import v2  # candidate_holdout 與 official_pool
-            cands, _questions, _ids, _sgfs = v2.official_pool(Path(args.tests_dir)  # 與擬題池評估相同的候選清單
-                / f"player_identification_candidates2_{tagname}.csv",  # 新增池的候選檔
-                Path(args.tests_dir) / f"player_identification_test2_{tagname}.csv")  # 新增池的題目檔
-            assert {k for g in cands.values() for k, _  # 兩邊的候選鍵必須一致
-                in g} == set(own), "candidate keys differ from aicup_pid.v2.official_pool"  # 與 own 的鍵集合比對，附上錯誤訊息
-            held = {k for g in v2.candidate_holdout(cands, args.holdout, args.holdout_seed).values() for k, _ in g}  # 留出的棋局（與擬題池評估相同的抽法）
-            own = {k: i for k, i in own.items() if k not in held}  # 留出的局不進微調，當成題目
-            tag = f"offsim_{args.pool}_h{args.holdout}s{args.holdout_seed}_net{args.net}{args.tag}"  # 擬題池的輸出名稱
+
+
+def collect_sim_fold_parts(files, need, parts):  # 平行讀取模擬題池用到的棋局
+    """main 在 sim 模式的一段：平行讀取該折的逐手特徵分段檔，只把模擬題池用到的棋局各欄收進 parts；沒有回傳值。"""
+    with mp.get_context("fork").Pool(12) as pool:  # 平行讀取分段檔
+        for batch_start in range(0, len(files), 48):  # 每次 48 個檔
+            for key, _pid, GL, POS, MOV, LEN, SUBJ in pool.map(m88.read_part,  # 讀成補齊後的陣列
+                    files[batch_start:batch_start + 48], chunksize=2):  # 每批 48 個分段檔，兩個一組派工
+                keep_mask = np.array([k in need for k in key])  # 只留題池用到的局
+                if keep_mask.any():  # 這個分段檔有需要的局
+                    for name, arr in (("key", key), ("GL", GL), ("POS", POS),  # 各欄
+                            ("MOV", MOV), ("LEN", LEN), ("SUBJ", SUBJ)):  # 執色、手數與主體顏色
+                        parts[name].append(arr[keep_mask])  # 收集
+
+
+def collect_original_side_parts(args, parts):  # 收集原題池某一邊的候選棋局
+    """main 在 oldsim 模式的一段：走過原題池候選人的逐手分段檔，把 --side 這一邊的候選棋局各欄收進 parts；沒有回傳值。"""
+    for part_path in sorted(glob.glob(f"{args.ply_original}/ply_*.npz")):  # 原題池候選人的逐手分段檔
+        if part_path.endswith(".tmp.npz"):  # 寫到一半的暫存檔
+            continue  # 略過
+        npz_data = np.load(part_path)  # 讀一個分段檔
+        key = npz_data["key"].astype(str)  # 棋局鍵
+        keep_mask = np.array([k.split(":")[2].startswith(args.side + "_g_") for k in key])  # 只留這一邊的候選棋局
+        if keep_mask.any():  # 有這一邊的局
+            for name in parts:  # 各欄
+                parts[name].append(key[keep_mask] if name == "key" else npz_data[name][keep_mask])  # 收集
+
+
+def collect_orig_mode_parts(args, own_all, parts):  # 收集原題池的候選與題目棋局
+    """main 在 orig 模式的一段：走過原題池候選人與題目棋局的逐手分段檔，把這一邊的候選棋局與題目棋局各欄收進 parts；沒有回傳值。"""
+    for part_path in (sorted(glob.glob(f"{args.ply_original}/ply_*.npz"))  # 候選人與題目棋局的分段檔
+            + sorted(glob.glob(f"{args.ply_origq}/ply_*.npz"))):  # 再接上題目棋局的分段檔
+        if part_path.endswith(".tmp.npz"):  # 寫到一半的暫存檔
+            continue  # 略過
+        npz_data = np.load(part_path)  # 讀一個分段檔
+        key = npz_data["key"].astype(str)  # 棋局鍵
+        keep_mask = np.array([(k in own_all and k.split(":")[2].startswith(args.side + "_g_"))  # 這一邊的候選棋局與題目棋局
+                or k.startswith(f"q:{args.side}_q_") for k in key])  # 或是這一邊的題目棋局
+        if keep_mask.any():  # 有需要的局
+            for name in parts:  # 各欄
+                parts[name].append(key[keep_mask] if name == "key" else npz_data[name][keep_mask])  # 收集
+
+
+def collect_added_pool_parts(args, own, parts):  # 收集新增池的候選與題目棋局
+    """main 在 official 模式的一段：走過新增池的逐手分段檔，把這個題池的候選棋局與題目棋局各欄收進 parts；沒有回傳值。"""
+    for part_path in sorted(glob.glob(f"{args.ply_dir}/ply_*.npz")):  # 新增池的逐手分段檔
+        if part_path.endswith(".tmp.npz"):  # 寫到一半的暫存檔
+            continue  # 略過
+        npz_data = np.load(part_path)  # 讀一個分段檔
+        key = npz_data["key"].astype(str)  # 棋局鍵
+        keep_mask = np.array([(k in own) or k.startswith(f"q:{args.pool}_") for k in key])  # 這個題池的候選棋局與題目棋局
+        if keep_mask.any():  # 有需要的局
+            for name in parts:  # 各欄
+                parts[name].append(key[keep_mask] if name == "key" else npz_data[name][keep_mask])  # 收集
+
+
+def finetune_and_save_vectors(own, pool_arrays, log, players, tag, ckpt, args, out):  # 載入網路並執行題池微調
+    """main 的最後一段：算出每局的擁有者、載入基礎網路、需要時放入有監督特徵並準備混入的棋局，然後執行題池微調並在指定步數寫出向量；沒有回傳值。"""
     owner = np.array([own.get(k, -1) for k in pool_arrays["key"]])  # 每局的擁有者索引；題目棋局與留出的局為 -1，不進微調
     log(f"{tag}: {len(owner)} games ({int((owner >= 0).sum())} candidate games of {len(players)} players, "  # 回報題池規模與檢查點
         f"{int((owner < 0).sum())} question games); network {ckpt.name}")  # 訊息後半：題目局數與檢查點檔名
@@ -418,6 +362,92 @@ def main(argv=None):  # 命令列進入點
             f"in every episode's second half")  # 訊息後半：放在每個情節的後半
     finetune(net, pool_arrays, owner, sorted(set(args.steps)), save, args.lr, args.p_ep,  # 執行微調並存向量
         args.m_ep, 1000 + args.seed, log, args.horizon, mix, args.warm, args.views, args.sym_aug)  # 每人局數、種子（加 1000）、紀錄函式與其餘微調選項
+
+
+def main(argv=None):  # 命令列進入點
+    global USE_DATA_PARALLEL  # --dp 要改全域旗標
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+    add_finetune_arguments(parser)  # 定義這支微調程式的全部選項
+    args = parser.parse_args(argv)  # 解析參數
+    USE_DATA_PARALLEL = args.dp  # 設定全域旗標
+    t0 = time.time()  # 計時起點
+    log = lambda s: print(f"{s} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  附上經過秒數的紀錄函式
+    out = Path(args.out)  # 輸出資料夾
+    out.mkdir(parents=True, exist_ok=True)  # 不存在就建立
+    if args.mode == "sim":  # 訓練玩家的模擬題池
+        import aicup_pid  # 訓練資料的位置
+        from aicup_pid import v2  # 每局列與訓練棋局清單
+        from aicup_pid.paths import FOLDS_CSV  # 玩家分折表
+        from pid_v2_sim2 import build  # 與 pid_v2_sim2.py 相同的題池建法（該檔已封存於 experiments/，--mode sim 要兩個儲存庫都切到 tag pre-restructure-20261127）
+        games = v2.training_games(aicup_pid.TRAIN_DIR).merge(  # 訓練棋局標上所屬的折
+            pd.read_csv(FOLDS_CSV, dtype={"player_id": str})[["player_id", "fold"]], on="player_id")  # 以 player_id 併入玩家的折別表
+        rows = v2.load_side_rows(AICUP1)  # 每局列（決定哪些局可用）
+        npz_data = np.load(REPO_ROOT / "data" / "seq" / f"fold{args.fold}.npz")  # 該折已有序列向量的棋局
+        g = games[(games.fold == args.fold) & games.game_key.isin(rows.keys())  # 該折可用的棋局
+            & games.game_key.isin(set(npz_data["key"].astype(str)))]  # 且棋局鍵出現在 npz_data 的鍵中
+        cands, questions, _owner, _block, _sgfs, _info = build(g, args.seed)  # 建模擬題池
+        players = sorted(cands)  # 候選人排序
+        own = {k: i for i, p in enumerate(players) for k, _ in cands[p]}  # 候選棋局 → 候選人索引
+        need = set(own) | {k for q in questions for k, _ in q}  # 題池需要的全部棋局
+        files = [f for d in m88.DIRS for f in sorted((d / f"fold{args.fold}").glob("games_s*_p*.csv"))]  # 該折的逐手特徵分段檔
+        parts = {x: [] for x in ("key", "GL", "POS", "MOV", "LEN", "SUBJ")}  # 收集各欄
+        collect_sim_fold_parts(files, need, parts)  # 從該折分段檔收集題池的棋局
+        pool_arrays = {k: np.concatenate(x) for k, x in parts.items()}  # 串接成題池的陣列
+        if set(pool_arrays["key"].tolist()) != need:  # 有局沒有逐手向量
+            raise ValueError(f"{len(need) - len(set(pool_arrays['key'].tolist()))} pool games without per-ply vectors")  # 停下
+        tag, ckpt = (f"sim_f{args.fold}_s{args.seed}{args.tag}",  # 輸出名稱；用沒看過該折玩家的網路
+            Path(args.ckpt_dir) / f"ckpt_{args.fold}{args.ckpt_suffix}.pt")  # 檢查點：留出該折的網路
+    elif args.mode == "oldsim":  # aicup_pid.v2.original_sim 的模擬題池：只在其 10 局候選集上微調 -> oldsim_<side>_s<seed>_net<v><tag>_t<step>.npz
+        from aicup_pid import v2  # 只在原題池模擬時匯入 v2 模組（original_sim）
+        parts = {x: [] for x in ("key", "GL", "POS", "MOV", "LEN", "SUBJ")}  # 收集各欄
+        collect_original_side_parts(args, parts)  # 讀原題池分段檔中這一邊的棋局
+        pool_arrays = {k: np.concatenate(x) for k, x in parts.items()}  # 串接
+        cands, _questions, _t, _s = v2.original_sim(Path(args.tests_dir)  # 切出模擬題池
+            / f"player_identification_candidates_{'public' if args.side == 'pub' else 'private'}.csv",  # 依 --side 選公開或私有的候選檔
+            set(pool_arrays["key"].tolist()), args.holdout_seed)  # 可用的棋局鍵與留出用的種子
+        players = sorted(cands)  # 候選人排序
+        own = {k: i for i, p in enumerate(players) for k, _ in cands[p]}  # 只有 10 局候選集算候選棋局
+        tag, ckpt = (f"oldsim_{args.side}_s{args.holdout_seed}_net{args.net}{args.tag}",  # 輸出名稱與檢查點
+            Path(args.ckpt_dir) / f"ckpt_{args.net}{args.ckpt_suffix}.pt")  # 檢查點：--net 指定的網路
+    elif args.mode == "orig":  # METHOD_NOTES 2.240：某一邊「真正的」原題池：在其候選人已存的棋局（ply_original）上微調，輸出這些棋局與該題池題目棋局的向量 -> orig_<side>_net<v><tag>_t<step>.npz
+        tagname = "public" if args.side == "pub" else "private"  # 檔名用的邊
+        cand_table = pd.read_csv(Path(args.tests_dir) / f"player_identification_candidates_{tagname}.csv",  # 原題池候選檔
+            dtype=str, keep_default_na=False)  # 全部當字串讀，空字串不轉成缺值
+        players = sorted(cand_table.player_id.unique())  # 候選人排序
+        pidx = {p: i for i, p in enumerate(players)}  # 候選人 → 索引
+        own_all = {f"c:{i}:{r.game_id}": pidx[r.player_id] for i, r in enumerate(cand_table.itertuples())}  # 每局候選棋局的擁有者
+        parts = {x: [] for x in ("key", "GL", "POS", "MOV", "LEN", "SUBJ")}  # 收集各欄
+        collect_orig_mode_parts(args, own_all, parts)  # 讀這一邊的候選與題目棋局分段檔
+        pool_arrays = {k: np.concatenate(x) for k, x in parts.items()}  # 串接
+        own = {k: own_all[k] for k in pool_arrays["key"].tolist() if k in own_all}  # 有逐手特徵的候選棋局
+        assert len(set(own.values())) == len(players), "a candidate of the original pool has no stored game"  # 每位候選人至少要有一局
+        assert (int(sum(k.startswith("q:") for k in pool_arrays["key"].tolist()))  # 必須有題目棋局
+            > 0), "no question game of the original pool: run pid_v2_ply_extract.py --original-questions"  # 數量須大於 0，訊息附上補救指令
+        tag, ckpt = (f"orig_{args.side}_net{args.net}{args.tag}",  # 輸出名稱與檢查點
+            Path(args.ckpt_dir) / f"ckpt_{args.net}{args.ckpt_suffix}.pt")  # 檢查點：--net 指定的網路
+    else:  # official：官方新增池
+        tagname = "public" if args.pool == "pub2" else "private"  # 檔名用的邊
+        cand_table = pd.read_csv(Path(args.tests_dir) / f"player_identification_candidates2_{tagname}.csv",  # 新增池候選檔
+            dtype=str, keep_default_na=False)  # 全部當字串讀，空字串不轉成缺值
+        players = sorted(cand_table.player_id.unique())  # 候選人排序
+        pidx = {p: i for i, p in enumerate(players)}  # 候選人 → 索引
+        own = {f"c:{i}:{r.game_id}": pidx[r.player_id] for i, r in enumerate(cand_table.itertuples())}  # 候選棋局 → 擁有者
+        parts = {x: [] for x in ("key", "GL", "POS", "MOV", "LEN", "SUBJ")}  # 收集各欄
+        collect_added_pool_parts(args, own, parts)  # 讀新增池分段檔中這個題池的棋局
+        pool_arrays = {k: np.concatenate(x) for k, x in parts.items()}  # 串接
+        tag, ckpt = (f"official_{args.pool}_net{args.net}{args.tag}",  # 輸出名稱與檢查點
+            Path(args.ckpt_dir) / f"ckpt_{args.net}{args.ckpt_suffix}.pt")  # 檢查點：--net 指定的網路
+        if args.holdout:  # 擬題池模式
+            from aicup_pid import v2  # candidate_holdout 與 official_pool
+            cands, _questions, _ids, _sgfs = v2.official_pool(Path(args.tests_dir)  # 與擬題池評估相同的候選清單
+                / f"player_identification_candidates2_{tagname}.csv",  # 新增池的候選檔
+                Path(args.tests_dir) / f"player_identification_test2_{tagname}.csv")  # 新增池的題目檔
+            assert {k for g in cands.values() for k, _  # 兩邊的候選鍵必須一致
+                in g} == set(own), "candidate keys differ from aicup_pid.v2.official_pool"  # 與 own 的鍵集合比對，附上錯誤訊息
+            held = {k for g in v2.candidate_holdout(cands, args.holdout, args.holdout_seed).values() for k, _ in g}  # 留出的棋局（與擬題池評估相同的抽法）
+            own = {k: i for k, i in own.items() if k not in held}  # 留出的局不進微調，當成題目
+            tag = f"offsim_{args.pool}_h{args.holdout}s{args.holdout_seed}_net{args.net}{args.tag}"  # 擬題池的輸出名稱
+    finetune_and_save_vectors(own, pool_arrays, log, players, tag, ckpt, args, out)  # 載入網路、微調並寫出各步向量
     return 0  # 成功
 
 

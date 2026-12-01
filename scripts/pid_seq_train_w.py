@@ -88,18 +88,8 @@ _KEEP = []  # 保留匿名 mmap 物件的參照，避免被回收
 pid_sup = None  # 有監督特徵的工具模組；main 在 --sup-dims 時才匯入並綁到這個名稱
 
 
-def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None,  # 讀入全部訓練棋局
-        share_dir=None, ext_second=None, sup_ply=None, sup_stats=None, ext_deep=None):  # 共享資料夾、第二主體、有監督特徵與較深挑選的參數
-    """M90's training games as padded arrays (m88_seqid.load_games without the test part). The worker pool starts before any
-    large array exists and every part is written straight into preallocated arrays: the compute nodes run with strict
-    overcommit, and a pool forked from a large parent exhausted the node's commit limit in the rank session's first run."""
-    share = Path(share_dir) if share_dir else None  # 共享記憶體資料夾（沒指定則不用）
-    if share is not None and (share / "DONE").exists():  # 每個工作只在共享記憶體準備一次陣列（experiments/nano4/pid_seq_train_shared.sh）
-        G = {k: np.load(share / f"{k}.npy", mmap_mode="r") for k in SHARED}  # 以唯讀記憶體映射接上大陣列
-        G.update({k: np.load(share / f"{k}.npy") for k in ("key", "pid", "fold")})  # 小陣列直接讀入
-        log(f"games attached from {share}: {len(G['key'])} ({G['GL'].nbytes / 1e9:.1f} GB shared; process memory "  # 記錄接上的局數與記憶體
-            f"{_rss_gb():.1f} GB); games of fold 0: {int((G['fold'] == 0).sum())}")  # 訊息後半：行程記憶體與第 0 折的局數
-        return G  # 已準備好，不必重讀
+def make_array_allocator(share):  # 建立配置棋局陣列的函式
+    """load_games 的一段：需要時先建立共享資料夾，並定義配置陣列的函式 alloc（依設定放在匿名共享記憶體、一般記憶體或共享資料夾的映射檔）；回傳這個 alloc 函式。"""
     if share is not None:  # 由本行程建立共享陣列
         share.mkdir(parents=True, exist_ok=True)  # 先建立資料夾
 
@@ -120,6 +110,22 @@ def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None,  # �
         if fill != 0:  # 需要非零初值時
             arr[:] = fill  # 填入初值
         return arr  # 回傳映射陣列
+    return alloc  # 交回配置陣列的函式
+
+
+def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None,  # 讀入全部訓練棋局
+        share_dir=None, ext_second=None, sup_ply=None, sup_stats=None, ext_deep=None):  # 共享資料夾、第二主體、有監督特徵與較深挑選的參數
+    """M90's training games as padded arrays (m88_seqid.load_games without the test part). The worker pool starts before any
+    large array exists and every part is written straight into preallocated arrays: the compute nodes run with strict
+    overcommit, and a pool forked from a large parent exhausted the node's commit limit in the rank session's first run."""
+    share = Path(share_dir) if share_dir else None  # 共享記憶體資料夾（沒指定則不用）
+    if share is not None and (share / "DONE").exists():  # 每個工作只在共享記憶體準備一次陣列（experiments/nano4/pid_seq_train_shared.sh）
+        G = {k: np.load(share / f"{k}.npy", mmap_mode="r") for k in SHARED}  # 以唯讀記憶體映射接上大陣列
+        G.update({k: np.load(share / f"{k}.npy") for k in ("key", "pid", "fold")})  # 小陣列直接讀入
+        log(f"games attached from {share}: {len(G['key'])} ({G['GL'].nbytes / 1e9:.1f} GB shared; process memory "  # 記錄接上的局數與記憶體
+            f"{_rss_gb():.1f} GB); games of fold 0: {int((G['fold'] == 0).sum())}")  # 訊息後半：行程記憶體與第 0 折的局數
+        return G  # 已準備好，不必重讀
+    alloc = make_array_allocator(share)  # 準備配置（可共享）陣列的函式
 
     files, folds = [], []  # 已存分段檔的路徑與各自的折
     for d in M.DIRS:  # 棋力 session 已存的三個主幹向量資料夾
@@ -300,9 +306,8 @@ def evaluate_unseen(model, step, label, n_players, embed, heldout_rows, log, own
     return res  # 加入訓練歷程
 
 
-def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共用的本體）
-    """依命令列參數訓練一個序列網路並寫出檢查點，回傳結束碼 0。三支訓練程式的 main 都轉呼叫這裡：argv 是命令列參數（None 表示讀 sys.argv）；win_level 決定提供哪些棋形視窗選項與行為（1 = pid_seq_train_w.py：只有 --shape-win；2 = pid_seq_train_w2.py：加上 --shape-age、--shape-prev；3 = pid_seq_train_w3.py：再加上 --shape-own2、--shape-ch、--shape-depth）；doc 是呼叫端模組的說明文字，第一行當作 --help 的描述。"""
-    parser = argparse.ArgumentParser(description=doc.split("\n")[0])  # 以呼叫端模組說明的第一行當描述
+def add_core_training_args(parser, win_level):  # 加入基本訓練與資料來源選項
+    """train 的參數定義第一段：加入留出折、標記、步數等基本選項，以及外部棋局、有監督特徵與依 win_level 開放的棋形視窗選項；沒有回傳值。"""
     parser.add_argument("--net", type=int, required=True,  # 留出的折（1–4，不看其玩家）；-1 = 不留出，用第 1–4 折訓練（--all-folds 時含第 0 折）
         help="1-4: the fold left out (never sees its players); -1: folds 1-4")  # 說明：1-4 為留出的折，-1 為用第 1-4 折
     parser.add_argument("--tag", required=True)  # 檢查點與紀錄的標記
@@ -354,6 +359,10 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
             help="METHOD_NOTES 2.202: channels of the window encoders (64 in every family so far)")  # 說明：至今各家族都用 64 通道
         parser.add_argument("--shape-depth", type=int, default=0,  # 每個視窗編碼器額外的殘差塊數
             help="METHOD_NOTES 2.202 (pid_win3.py): further residual blocks in every window encoder")  # 說明：每個視窗編碼器再加的殘差塊
+
+
+def add_training_variant_args(parser):  # 加入訓練變體的命令列選項
+    """train 的參數定義第二段：加入網路架構、資料擴增與遮蔽、跨批次記憶、分類損失、等級情節及外部帳號用量等訓練變體選項；沒有回傳值。"""
     parser.add_argument("--arch", default=None, help="D,LAYERS,HEADS,FFN of the transformer (M90: 384,8,8,1536); "  # Transformer 的寬度、層數、注意力頭、FFN
         "stored in the checkpoint, the loaders rebuild the same network")  # 說明後半：存入檢查點，載入時重建相同網路
     parser.add_argument("--sym-aug", action="store_true")  # 每個情節隨機一種棋盤對稱
@@ -436,6 +445,10 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
                     help="with --ext-share: the competition players of an episode are drawn with probability "  # 說明：線性或平方根
                     "proportional to their number of usable games (linear) or to its "  # 說明中段：機率正比於可用局數（linear）
                          "square root, instead of uniformly; the external accounts stay uniform (METHOD_NOTES 2.124; the rank session's M161)")  # 外部帳號仍等機率
+
+
+def add_sampling_extra_args(parser):  # 加入抽樣與折別相關的選項
+    """train 的參數定義第三段：加入外部帳號依局數抽樣、相像玩家群集情節、另外排除的折與讀入第 0 折等選項；沒有回傳值。"""
     parser.add_argument("--ext-by-games", choices=("linear", "sqrt"), default=None,  # 外部帳號也依局數抽樣
                     help="with --ext-share: the external accounts of an episode are drawn by their number of usable "  # 說明的前半
                     "games as well (METHOD_NOTES 2.126; "  # 說明中段：外部帳號同樣依可用局數抽
@@ -452,6 +465,113 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
                                                                          "(a measurement of what one more fold of competition players is worth; METHOD_NOTES 2.131)")  # 量測多一折玩家的價值
     parser.add_argument("--all-folds", action="store_true",  # 連第 0 折也讀入並訓練（須使用者同意）
         help="read and train on fold 0 as well (needs the user's consent; METHOD_NOTES 2.40)")  # 說明：須經使用者同意（METHOD_NOTES 2.40）
+
+
+def limit_external_games(args, is_ext, owner, use, n_players, sec_row):  # 依上限縮減可用的外部棋局
+    """train 的一段：依 --ext-accounts 與 --ext-cap 限制外部帳號數與每個帳號的局數，把超出的外部棋局從訓練遮罩 use 中就地排除；沒有回傳值。"""
+    if args.ext_cap or args.ext_accounts:  # 減少外部帳號數及／或每個帳號的局數（METHOD_NOTES 2.69）
+        e_idx = np.flatnonzero(use & is_ext[owner])  # 可用的外部棋局
+        eo = owner[e_idx]  # 其帳號
+        od = np.argsort(eo, kind="stable")  # 依帳號穩定排序
+        e_idx, eo = e_idx[od], eo[od]  # 同帳號的棋局排在一起
+        rk = np.arange(len(eo)) - np.searchsorted(eo, eo, side="left")  # 棋局在其帳號可用棋局中的序位
+        out_ = np.zeros(len(eo), bool)  # 要排除的外部棋局
+        if args.ext_accounts:  # 限制帳號數
+            n1_ = np.bincount(owner[use & is_ext[owner] & ~sec_row], minlength=n_players)  # 只數自己（第一主體）的棋局：有無第二主體時子集相同
+            full = np.flatnonzero(n1_ >= M.MIN_GAMES)  # 自己至少有 8 局可用棋局的帳號，依名稱順序
+            out_ |= ~np.isin(eo, np.random.default_rng(20261114).permutation(full)[:args.ext_accounts])  # 固定亂數順序的前 N 個以外都排除
+        if args.ext_cap:  # 限制每個帳號的局數
+            out_ |= rk >= args.ext_cap  # 超過上限的棋局排除
+        use[e_idx[out_]] = False  # 套用到訓練遮罩
+
+
+def setup_window_and_input_scale(args, win_level, net, log, games, idx, rng):  # 設定棋形視窗與輸入標準化
+    """train 的一段：需要時替網路加上棋形視窗編碼器，再抽樣棋局估計輸入標準化的平均與標準差，並依 --fix-chan 固定隱藏部分輸入維度；回傳棋形視窗設定 win_cfg（不用時為 None）。"""
+    import torch  # 在函式內匯入：main_fork 的父行程不載入 torch
+    win_cfg = None  # 棋形視窗設定（不用時為 None）
+    if args.shape_win:  # 加入棋形視窗輸入
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # 讓同資料夾的 pid_win 可被匯入
+        import pid_win  # 棋形視窗編碼器
+        win_cfg = {"size": int(args.shape_win), "ch": int(args.shape_ch) if win_level >= 3 else 64}  # 視窗邊長與編碼器通道數（第 3 級才能用 --shape-ch 指定，其餘固定 64）
+        if win_level >= 2 and (args.shape_age or args.shape_prev):  # METHOD_NOTES 2.192：pid_win2.py 的視窗變體
+            win_cfg.update(age=int(args.shape_age), prev=int(args.shape_prev))  # 記下棋子年齡與第二視窗的設定
+        if win_level >= 3 and (args.shape_own2 or args.shape_depth):  # METHOD_NOTES 2.202：pid_win3.py 的變體（不與棋子年齡並用）
+            import pid_win3  # 第三視窗與加深編碼器的實作
+            assert not args.shape_age, "--shape-own2 / --shape-depth are not offered with --shape-age"  # 不能與 --shape-age 並用
+            win_cfg.pop("age", None)  # 拿掉棋子年齡的設定
+            win_cfg.update(prev=int(args.shape_prev), own2=int(args.shape_own2), depth=int(args.shape_depth))  # pid_win3 的設定
+            pid_win3.wrap(net, win_cfg)  # 就地加上 pid_win3 的視窗編碼器
+        else:  # 其餘設定（例如 o49F 的 128 通道＋第二視窗）
+            pid_win.wrap(net, win_cfg)  # 由 pid_win.wrap 分派（有棋子年齡或第二視窗時交給 pid_win2）
+        log(f"window input: {args.shape_win} x {args.shape_win} cells around every ply's point, "  # 記錄視窗大小與參數量（第 2 級起也記錄設定）
+            f"{sum(p.numel() for p in net.win.parameters())} parameters (pid_win.py); cfg {win_cfg}" if win_level >= 2  # 第 2 級起：參數量之後再附 win_cfg
+            else f"window input: {args.shape_win} x {args.shape_win} cells around every ply's point, "  # 否則的訊息：只有視窗大小
+            f"{sum(p.numel() for p in net.win.parameters())} parameters (pid_win.py)")  # 與視窗編碼器的參數量，結束呼叫
+    sample = games["GL"][rng.choice(idx, min(4000, len(idx)), replace=False)].astype(np.float32).reshape(-1, 128)  # 抽至多 4000 局的逐手向量估計標準化參數
+    sample = sample[np.abs(sample).sum(1) > 0]  # 去掉補齊的全零手
+    net.mu.copy_(torch.as_tensor(sample.mean(0)))  # 輸入標準化的平均
+    net.sd.copy_(torch.as_tensor(sample.std(0) + 1e-6))  # 輸入標準化的標準差
+    del sample  # 釋放樣本
+    if args.fix_chan:  # 固定隱藏部分輸入維度
+        hidden_dims = np.sort(np.random.default_rng(4242 + args.seed)  # 依種子選出此網路看不到的維度
+            .choice(128, int(round(128 * args.fix_chan)), replace=False))  # 從 128 維不重複抽出 fix_chan 比例的維度
+        net.sd[torch.as_tensor(hidden_dims, device=net.sd.device)] = 1e6  # 標準差設得極大，標準化後為零（隨檢查點儲存）
+        log(f"input dimensions never seen by this network: {len(hidden_dims)} of 128 ({hidden_dims[:8].tolist()} ...)")  # 記錄隱藏的維度
+    return win_cfg  # 棋形視窗設定（不用時為 None）
+
+
+def prepare_masked_trunk_batch(games, rows, sup_in, to_gpu, args, net, dev):  # 準備這一批加雜訊與遮蔽後的輸入
+    """train 訓練迴圈的一段：讀入這批棋局的主幹向量，依參數加雜訊並做遮手、逐維度丟棄、隱藏後段或開局、手數視窗等遮蔽；回傳要隱藏落點的遮罩 hide（都不隱藏時為 None）與處理後的 trunk_batch。"""
+    import torch  # 在函式內匯入：main_fork 的父行程不載入 torch
+    trunk_batch = sup_in(rows, to_gpu(games["GL"][rows]))  # 讀入主幹向量（需要時放入有監督特徵）
+    if args.jitter > 0:  # 同一局不會兩次看起來完全一樣
+        trunk_batch = trunk_batch + (args.jitter * net.sd.to(trunk_batch.dtype))[None,  # 加上以標準差為單位的高斯雜訊
+            None] * torch.randn_like(trunk_batch)  # 擴成批次的形狀後乘上標準常態雜訊
+    hide = None  # 要隱藏落點的手（None = 都不隱藏）
+    if args.mask > 0:  # 遮手
+        hit = torch.rand(len(rows), T, device=dev) < torch.rand(len(rows), 1, device=dev) * args.mask  # 每局抽一個比例，遮掉該比例的手
+        trunk_batch = torch.where(hit[..., None], net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 主幹向量換成平均（標準化後為零）
+        if args.mask_both:  # 也隱藏落點
+            hide = hit  # 整手拿掉
+    if args.chan_drop > 0:  # 逐維度丟棄
+        cd = torch.rand(len(rows), 1, trunk_batch.shape[-1], device=dev) < args.chan_drop  # 每局抽要丟的維度
+        trunk_batch = torch.where(cd, net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 換成平均
+    if args.mask_pos > 0:  # 只隱藏落點
+        hp = torch.rand(len(rows), T, device=dev) < torch.rand(len(rows), 1, device=dev) * args.mask_pos  # 每局抽一個比例的手
+        hide = hp if hide is None else (hide | hp)  # 併入隱藏遮罩
+    if args.drop_tail > 0:  # 隱藏後段
+        cut_t = torch.where(torch.rand(len(rows), device=dev) < args.drop_tail,  # 抽中的棋局從第 K 手起隱藏，其餘不截
+            torch.randint(args.drop_tail_min, 221, (len(rows),), device=dev),  # 抽中者的 K：--drop-tail-min 到 220
+            torch.full((len(rows),), T + 1, dtype=torch.long, device=dev))  # 沒抽中者設為 T + 1，即不截
+        tail = torch.arange(T, device=dev)[None] >= cut_t[:, None]  # 從第 K 手（含）起的位置
+        trunk_batch = torch.where(tail[..., None], net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 主幹向量換成平均
+        hide = tail if hide is None else (hide | tail)  # 落點也隱藏
+    if args.drop_open > 0:  # 隱藏開局
+        cut = torch.where(torch.rand(len(rows), device=dev) < args.drop_open,  # 抽中的棋局隱藏前 K 手（K 在 20 到 --drop-open-max）
+            torch.randint(20, args.drop_open_max + 1, (len(rows),), device=dev),  # 抽中者的 K：20 到 --drop-open-max
+            torch.zeros(len(rows), dtype=torch.long, device=dev))  # 沒抽中者為 0，即不隱藏
+        opening = torch.arange(T, device=dev)[None] < cut[:, None]  # 前 K 手的位置
+        trunk_batch = torch.where(opening[..., None], net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 主幹向量換成平均
+        hide = opening if hide is None else (hide | opening)  # 落點也隱藏
+    if args.win > 0:  # 只露出一段手數視窗
+        len_w = to_gpu(games["LEN"][rows].astype(np.int64))  # 每局手數
+        w_len = torch.as_tensor(args.win_len,  # 每局抽一個視窗長度
+            device=dev)[torch.randint(len(args.win_len), (len(rows),), device=dev)]  # 每局從 win_len 的選項中隨機取一個
+        w_start = (torch.rand(len(rows), device=dev) * (len_w - w_len).clamp(min=0).float()).long()  # 隨機的起點
+        t_idx = torch.arange(T, device=dev)[None]  # 手數位置
+        outside = ((t_idx < w_start[:, None])  # 被抽中的棋局在視窗外的手
+            | (t_idx >= (w_start + w_len)[:, None])) & (torch.rand(len(rows), device=dev) < args.win)[:, None]  # 或在視窗結尾之後，且該局有被抽中
+        trunk_batch = torch.where(outside[..., None], net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 主幹向量換成平均
+        hide = outside if hide is None else (hide | outside)  # 落點也隱藏（真正的手數位置保留）
+    return hide, trunk_batch  # 落點隱藏遮罩與處理後的主幹向量
+
+
+def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共用的本體）
+    """依命令列參數訓練一個序列網路並寫出檢查點，回傳結束碼 0。三支訓練程式的 main 都轉呼叫這裡：argv 是命令列參數（None 表示讀 sys.argv）；win_level 決定提供哪些棋形視窗選項與行為（1 = pid_seq_train_w.py：只有 --shape-win；2 = pid_seq_train_w2.py：加上 --shape-age、--shape-prev；3 = pid_seq_train_w3.py：再加上 --shape-own2、--shape-ch、--shape-depth）；doc 是呼叫端模組的說明文字，第一行當作 --help 的描述。"""
+    parser = argparse.ArgumentParser(description=doc.split("\n")[0])  # 以呼叫端模組說明的第一行當描述
+    add_core_training_args(parser, win_level)  # 先加入基本、資料來源與視窗選項
+    add_training_variant_args(parser)  # 加入架構、擴增與損失等變體選項
+    add_sampling_extra_args(parser)  # 最後加入抽樣與折別的選項
     args = parser.parse_args(argv)  # 解析參數
     import torch  # 在函式內匯入：main_fork 的父行程不載入 torch
     import torch.nn.functional as F  # 損失與正規化函式
@@ -498,20 +618,7 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
         assert sup_idx is not None and games.get("SUP") is not None, "--sup-dims / --sup-require need --sup-ply"  # 缺特徵時中止
     if args.m_ep:  # 指定每位玩家的局數
         M.M_EP = args.m_ep  # 覆寫 M90 的預設 8 局
-    if args.ext_cap or args.ext_accounts:  # 減少外部帳號數及／或每個帳號的局數（METHOD_NOTES 2.69）
-        e_idx = np.flatnonzero(use & is_ext[owner])  # 可用的外部棋局
-        eo = owner[e_idx]  # 其帳號
-        od = np.argsort(eo, kind="stable")  # 依帳號穩定排序
-        e_idx, eo = e_idx[od], eo[od]  # 同帳號的棋局排在一起
-        rk = np.arange(len(eo)) - np.searchsorted(eo, eo, side="left")  # 棋局在其帳號可用棋局中的序位
-        out_ = np.zeros(len(eo), bool)  # 要排除的外部棋局
-        if args.ext_accounts:  # 限制帳號數
-            n1_ = np.bincount(owner[use & is_ext[owner] & ~sec_row], minlength=n_players)  # 只數自己（第一主體）的棋局：有無第二主體時子集相同
-            full = np.flatnonzero(n1_ >= M.MIN_GAMES)  # 自己至少有 8 局可用棋局的帳號，依名稱順序
-            out_ |= ~np.isin(eo, np.random.default_rng(20261114).permutation(full)[:args.ext_accounts])  # 固定亂數順序的前 N 個以外都排除
-        if args.ext_cap:  # 限制每個帳號的局數
-            out_ |= rk >= args.ext_cap  # 超過上限的棋局排除
-        use[e_idx[out_]] = False  # 套用到訓練遮罩
+    limit_external_games(args, is_ext, owner, use, n_players, sec_row)  # 套用外部帳號數與每帳號局數上限
     if args.ext_bag:  # 每個網路用外部帳號中不同的隨機一部分：成員的錯誤彼此不同
         ext_p = np.flatnonzero(is_ext)  # 全部外部帳號
         out_p = ext_p[np.random.default_rng(777 + args.seed).random(len(ext_p)) >= args.ext_bag]  # 依種子抽出不用的帳號
@@ -590,35 +697,7 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
         M.D, M.LAYERS, M.HEADS, M.FFN = (int(x) for x in args.arch.split(","))  # 覆寫 M90 的預設架構
     arch = [int(M.D), int(M.LAYERS), int(M.HEADS), int(M.FFN)]  # 存進檢查點，讓載入端重建相同網路
     net = M.build_model().to(dev)  # 建立 M90 的序列網路
-    win_cfg = None  # 棋形視窗設定（不用時為 None）
-    if args.shape_win:  # 加入棋形視窗輸入
-        sys.path.insert(0, str(Path(__file__).resolve().parent))  # 讓同資料夾的 pid_win 可被匯入
-        import pid_win  # 棋形視窗編碼器
-        win_cfg = {"size": int(args.shape_win), "ch": int(args.shape_ch) if win_level >= 3 else 64}  # 視窗邊長與編碼器通道數（第 3 級才能用 --shape-ch 指定，其餘固定 64）
-        if win_level >= 2 and (args.shape_age or args.shape_prev):  # METHOD_NOTES 2.192：pid_win2.py 的視窗變體
-            win_cfg.update(age=int(args.shape_age), prev=int(args.shape_prev))  # 記下棋子年齡與第二視窗的設定
-        if win_level >= 3 and (args.shape_own2 or args.shape_depth):  # METHOD_NOTES 2.202：pid_win3.py 的變體（不與棋子年齡並用）
-            import pid_win3  # 第三視窗與加深編碼器的實作
-            assert not args.shape_age, "--shape-own2 / --shape-depth are not offered with --shape-age"  # 不能與 --shape-age 並用
-            win_cfg.pop("age", None)  # 拿掉棋子年齡的設定
-            win_cfg.update(prev=int(args.shape_prev), own2=int(args.shape_own2), depth=int(args.shape_depth))  # pid_win3 的設定
-            pid_win3.wrap(net, win_cfg)  # 就地加上 pid_win3 的視窗編碼器
-        else:  # 其餘設定（例如 o49F 的 128 通道＋第二視窗）
-            pid_win.wrap(net, win_cfg)  # 由 pid_win.wrap 分派（有棋子年齡或第二視窗時交給 pid_win2）
-        log(f"window input: {args.shape_win} x {args.shape_win} cells around every ply's point, "  # 記錄視窗大小與參數量（第 2 級起也記錄設定）
-            f"{sum(p.numel() for p in net.win.parameters())} parameters (pid_win.py); cfg {win_cfg}" if win_level >= 2  # 第 2 級起：參數量之後再附 win_cfg
-            else f"window input: {args.shape_win} x {args.shape_win} cells around every ply's point, "  # 否則的訊息：只有視窗大小
-            f"{sum(p.numel() for p in net.win.parameters())} parameters (pid_win.py)")  # 與視窗編碼器的參數量，結束呼叫
-    sample = games["GL"][rng.choice(idx, min(4000, len(idx)), replace=False)].astype(np.float32).reshape(-1, 128)  # 抽至多 4000 局的逐手向量估計標準化參數
-    sample = sample[np.abs(sample).sum(1) > 0]  # 去掉補齊的全零手
-    net.mu.copy_(torch.as_tensor(sample.mean(0)))  # 輸入標準化的平均
-    net.sd.copy_(torch.as_tensor(sample.std(0) + 1e-6))  # 輸入標準化的標準差
-    del sample  # 釋放樣本
-    if args.fix_chan:  # 固定隱藏部分輸入維度
-        hidden_dims = np.sort(np.random.default_rng(4242 + args.seed)  # 依種子選出此網路看不到的維度
-            .choice(128, int(round(128 * args.fix_chan)), replace=False))  # 從 128 維不重複抽出 fix_chan 比例的維度
-        net.sd[torch.as_tensor(hidden_dims, device=net.sd.device)] = 1e6  # 標準差設得極大，標準化後為零（隨檢查點儲存）
-        log(f"input dimensions never seen by this network: {len(hidden_dims)} of 128 ({hidden_dims[:8].tolist()} ...)")  # 記錄隱藏的維度
+    win_cfg = setup_window_and_input_scale(args, win_level, net, log, games, idx, rng)  # 加上視窗編碼器並估計輸入尺度
     ema = copy.deepcopy(net).eval()  # 權重的指數移動平均副本
     for p_ in ema.parameters():  # EMA 副本不做反向傳播
         p_.requires_grad_(False)  # 關閉梯度
@@ -756,46 +835,7 @@ def train(argv, win_level, doc):  # 訓練一個網路（三支訓練程式共�
         u = rng.random((players_per_ep, max_player_games))  # 每位玩家各局的隨機鍵
         u[np.arange(max_player_games)[None] >= cnt[episode_players][:, None]] = 2.0  # 超出該玩家局數的欄位排到最後
         rows = tab[episode_players[:, None], np.argsort(u, axis=1)[:, :M.M_EP]].reshape(-1)  # 每位玩家不重複隨機取 M_EP 局
-        trunk_batch = sup_in(rows, to_gpu(games["GL"][rows]))  # 讀入主幹向量（需要時放入有監督特徵）
-        if args.jitter > 0:  # 同一局不會兩次看起來完全一樣
-            trunk_batch = trunk_batch + (args.jitter * net.sd.to(trunk_batch.dtype))[None,  # 加上以標準差為單位的高斯雜訊
-                None] * torch.randn_like(trunk_batch)  # 擴成批次的形狀後乘上標準常態雜訊
-        hide = None  # 要隱藏落點的手（None = 都不隱藏）
-        if args.mask > 0:  # 遮手
-            hit = torch.rand(len(rows), T, device=dev) < torch.rand(len(rows), 1, device=dev) * args.mask  # 每局抽一個比例，遮掉該比例的手
-            trunk_batch = torch.where(hit[..., None], net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 主幹向量換成平均（標準化後為零）
-            if args.mask_both:  # 也隱藏落點
-                hide = hit  # 整手拿掉
-        if args.chan_drop > 0:  # 逐維度丟棄
-            cd = torch.rand(len(rows), 1, trunk_batch.shape[-1], device=dev) < args.chan_drop  # 每局抽要丟的維度
-            trunk_batch = torch.where(cd, net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 換成平均
-        if args.mask_pos > 0:  # 只隱藏落點
-            hp = torch.rand(len(rows), T, device=dev) < torch.rand(len(rows), 1, device=dev) * args.mask_pos  # 每局抽一個比例的手
-            hide = hp if hide is None else (hide | hp)  # 併入隱藏遮罩
-        if args.drop_tail > 0:  # 隱藏後段
-            cut_t = torch.where(torch.rand(len(rows), device=dev) < args.drop_tail,  # 抽中的棋局從第 K 手起隱藏，其餘不截
-                torch.randint(args.drop_tail_min, 221, (len(rows),), device=dev),  # 抽中者的 K：--drop-tail-min 到 220
-                torch.full((len(rows),), T + 1, dtype=torch.long, device=dev))  # 沒抽中者設為 T + 1，即不截
-            tail = torch.arange(T, device=dev)[None] >= cut_t[:, None]  # 從第 K 手（含）起的位置
-            trunk_batch = torch.where(tail[..., None], net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 主幹向量換成平均
-            hide = tail if hide is None else (hide | tail)  # 落點也隱藏
-        if args.drop_open > 0:  # 隱藏開局
-            cut = torch.where(torch.rand(len(rows), device=dev) < args.drop_open,  # 抽中的棋局隱藏前 K 手（K 在 20 到 --drop-open-max）
-                torch.randint(20, args.drop_open_max + 1, (len(rows),), device=dev),  # 抽中者的 K：20 到 --drop-open-max
-                torch.zeros(len(rows), dtype=torch.long, device=dev))  # 沒抽中者為 0，即不隱藏
-            opening = torch.arange(T, device=dev)[None] < cut[:, None]  # 前 K 手的位置
-            trunk_batch = torch.where(opening[..., None], net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 主幹向量換成平均
-            hide = opening if hide is None else (hide | opening)  # 落點也隱藏
-        if args.win > 0:  # 只露出一段手數視窗
-            len_w = to_gpu(games["LEN"][rows].astype(np.int64))  # 每局手數
-            w_len = torch.as_tensor(args.win_len,  # 每局抽一個視窗長度
-                device=dev)[torch.randint(len(args.win_len), (len(rows),), device=dev)]  # 每局從 win_len 的選項中隨機取一個
-            w_start = (torch.rand(len(rows), device=dev) * (len_w - w_len).clamp(min=0).float()).long()  # 隨機的起點
-            t_idx = torch.arange(T, device=dev)[None]  # 手數位置
-            outside = ((t_idx < w_start[:, None])  # 被抽中的棋局在視窗外的手
-                | (t_idx >= (w_start + w_len)[:, None])) & (torch.rand(len(rows), device=dev) < args.win)[:, None]  # 或在視窗結尾之後，且該局有被抽中
-            trunk_batch = torch.where(outside[..., None], net.mu.to(trunk_batch.dtype)[None, None], trunk_batch)  # 主幹向量換成平均
-            hide = outside if hide is None else (hide | outside)  # 落點也隱藏（真正的手數位置保留）
+        hide, trunk_batch = prepare_masked_trunk_batch(games, rows, sup_in, to_gpu, args, net, dev)  # 讀入本批主幹向量並套用各種遮蔽
         with torch.autocast("cuda", dtype=torch.bfloat16):  # 以 bf16 前向計算
             pos_np = games["POS"][rows].astype(np.int64)  # 落點
             if sym_tab is not None:  # 棋盤對稱擴增

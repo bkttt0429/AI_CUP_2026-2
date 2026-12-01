@@ -43,14 +43,8 @@ def _split(make, cand_items, q_items, players):  # 按視角分開擬合並計�
     return out  # 回傳 [Q, C]
 
 
-def components(cands, questions, moves, sgfs, cfg, rows=None, emb=None,  # 計算一個題池各成分的 [Q, C] 分數矩陣（官方新增池與各種模擬題池共用）
-        which=None, seq=None, rows_full=None, emb_full=None):  # 選用成分、序列向量與未投影的主幹列和其嵌入
-    """{name: [Q, C]}. cands {player: [(key, colour)]}, questions [[(key, colour)]], moves {key: parsed moves as recorded},
-    sgfs {key: record}, rows {key: [256] trunk row of the player's side}, emb a fitted aicup_pid.embed.PlayerEmbedding,
-    seq {key: [128] unit vector of the player's side from the sequence identity model (experiments/pid_v2_seq_embed.py)};
-    rows_full {key: row of the UNPROJECTED trunk statistics (scripts/pid_trunk_extract.py --full)} and emb_full, one or several
-    PlayerEmbedding fitted on such rows: the component 'embfull' (METHOD_NOTES 2.75)."""
-    which = set(which or (*SPLIT, *MERGED))  # 沒指定時算 SPLIT 與 MERGED 的成分（embfull 須明確指定）
+def score_base_components(cands, moves, questions, cfg, which, sgfs, emb, rows):  # 計算基本成分的分數矩陣
+    """components 的前段：把棋局轉成目標玩家視角並整理候選人與題目的棋局，依 which 計算開局、方向、局部棋形、讓子、風格與嵌入等成分的分數矩陣；回傳各成分分數 component_scores 與候選人順序 players。"""
     players = sorted(cands)  # 候選人依編號排序，即分數矩陣的欄順序
     viewed_moves = {k: view(moves[k], c) for games in (*cands.values(), *questions) for k, c in games}  # 每局轉成目標玩家的視角
     cand_m = {v: {p: [viewed_moves[k] for k, c in cands[p] if c == v] for p in players} for v in VIEWS}  # 候選人棋局依視角分組
@@ -106,6 +100,18 @@ def components(cands, questions, moves, sgfs, cfg, rows=None, emb=None,  # 計�
         else:  # 多個種子的模型
             from aicup_pid.fusion import standardise  # 延遲匯入逐列標準化
             component_scores["emb"] = np.mean([standardise(m) for m in mats], axis=0)  # 逐列標準化後平均
+    return component_scores, players  # 成分分數與候選人順序
+
+
+def components(cands, questions, moves, sgfs, cfg, rows=None, emb=None,  # 計算一個題池各成分的 [Q, C] 分數矩陣（官方新增池與各種模擬題池共用）
+        which=None, seq=None, rows_full=None, emb_full=None):  # 選用成分、序列向量與未投影的主幹列和其嵌入
+    """{name: [Q, C]}. cands {player: [(key, colour)]}, questions [[(key, colour)]], moves {key: parsed moves as recorded},
+    sgfs {key: record}, rows {key: [256] trunk row of the player's side}, emb a fitted aicup_pid.embed.PlayerEmbedding,
+    seq {key: [128] unit vector of the player's side from the sequence identity model (experiments/pid_v2_seq_embed.py)};
+    rows_full {key: row of the UNPROJECTED trunk statistics (scripts/pid_trunk_extract.py --full)} and emb_full, one or several
+    PlayerEmbedding fitted on such rows: the component 'embfull' (METHOD_NOTES 2.75)."""
+    which = set(which or (*SPLIT, *MERGED))  # 沒指定時算 SPLIT 與 MERGED 的成分（embfull 須明確指定）
+    component_scores, players = score_base_components(cands, moves, questions, cfg, which, sgfs, emb, rows)  # 先算開局、棋形、風格與嵌入等成分
     if "embfull" in which and emb_full is not None:  # 未投影列的嵌入成分（METHOD_NOTES 2.75）
         from aicup_pid.fusion import standardise  # 延遲匯入逐列標準化
         mats = []  # 每個模型的分數矩陣

@@ -40,6 +40,87 @@ def load(folder):  # 讀一個資料夾的全部分段檔
     return Z  # 回傳分段檔清單
 
 
+def select_group_games(grp, dirs, args, skip_acc, rng, skip_games, csv_writer, summary):  # 為一組資料夾挑帳號並寫出棋局
+    """main 迴圈中處理一組資料夾的段落：讀入該組分段檔、篩出合格對局、抽帳號並把選中的棋局寫進 select.csv，再把這組的計數記入 summary；回傳組名與寫出的局數。"""
+    name = "+".join(grp)  # 組名（例如 3d+1d）
+    group_parts, zname = [], []  # 分段檔與各分段檔所屬的資料夾
+    for n in grp:  # 讀入這組的每個資料夾
+        zz = load(dirs[n])  # 讀這個資料夾的分段檔
+        group_parts += zz  # 把這個資料夾的分段檔串接到這一組
+        zname += [n] * len(zz)  # 每個分段檔記下它所屬的資料夾名稱
+    black_accounts, white_accounts = (np.concatenate([z["pb"] for z in group_parts]),  # 黑白雙方的帳號鍵
+        np.concatenate([z["pw"] for z in group_parts]))  # 白方帳號鍵：串接各分段檔的 pw
+    ha, move_counts = (np.concatenate([z["ha"] for z in group_parts]),  # 讓子數與手數
+        np.concatenate([z["len"] for z in group_parts]))  # 手數：串接各分段檔的 len
+    black_ranks, white_ranks, year = (np.concatenate([z["br"] for z in group_parts]),  # 段位與年份（只用於摘要）
+        np.concatenate([z["wr"] for z in group_parts]), np.concatenate([z["year"] for z in group_parts]))  # 白方段位與年份：同樣串接各分段檔
+    part = np.concatenate([np.full(len(z["len"]), i) for i, z in enumerate(group_parts)])  # 每局所在的分段檔編號
+    local = np.concatenate([np.arange(len(z["len"])) for z in group_parts])  # 每局在分段檔內的索引
+    eligible = (ha <= 0) & (move_counts >= args.min_moves)  # 無讓子且手數足夠
+    for i, part_arrays in enumerate(group_parts):  # 要使用的那些手裡不可有虛手
+        is_pass = (part_arrays["moves"] % 512) == 361  # 標出每一手是否為虛手
+        cs = np.concatenate([[0], np.cumsum(is_pass)])  # 虛手數的前綴和
+        end = part_arrays["off"] + np.minimum(part_arrays["len"], T_MAX)  # 每局使用到的結束位置
+        eligible[part == i] &= (cs[end] - cs[part_arrays["off"]]) == 0  # 前 256 手內有虛手就不合格
+    idx = np.flatnonzero(eligible)  # 合格對局的索引
+    acc, cnt = np.unique(np.concatenate([black_accounts[idx], white_accounts[idx]]), return_counts=True)  # 每個帳號的合格局數
+    cap = np.percentile(cnt, 100 - args.cap_pct)  # 最活躍帳號的局數門檻
+    pool = acc[(cnt >= args.need) & (cnt <= cap)]  # 局數夠、又不是最活躍的帳號
+    if args.deepen:  # 加深模式
+        pool = pool[np.isin(pool, np.fromiter(skip_acc, np.uint64, len(skip_acc)))]  # 只留先前選過的帳號
+    else:  # 一般模式
+        pool = pool[~np.isin(pool, np.fromiter(skip_acc, np.uint64, len(skip_acc)))] if skip_acc else pool  # 排除先前選過的帳號
+    chosen = rng.choice(pool, min(args.accounts, len(pool)), replace=False)  # 隨機抽出帳號
+    need = dict.fromkeys(chosen.tolist(), args.games)  # 每個帳號還缺幾局
+    got = dict.fromkeys(chosen.tolist(), 0)  # 每個帳號已拿到幾局
+    rows, ranks, years, left, held = 0, [], [], len(chosen) * args.games, []  # 計數、摘要用清單、剩餘名額、暫存的列
+    for game_index in rng.permutation(idx):  # 以隨機順序走過合格對局
+        if left <= 0:  # 名額已滿
+            break  # 結束
+        b, wkey = int(black_accounts[game_index]), int(white_accounts[game_index])  # 這局的黑白帳號
+        nb, nw = need.get(b, 0), need.get(wkey, 0)  # 雙方各還缺幾局（未被選中者為 0）
+        if nb <= 0 and nw <= 0:  # 雙方都不需要
+            continue  # 略過這局
+        part_arrays = group_parts[part[game_index]]  # 這局所在的分段檔
+        key = f"x:{zname[part[game_index]]}:{Path(str(part_arrays['key'][local[game_index]])).stem}"  # 棋局鍵 x:<資料夾>:<棋譜>
+        if key in skip_games:  # 先前已選過這局
+            continue  # 不重複使用
+        side = 0 if nb >= nw else 1  # 給還缺比較多局的一方
+        who = b if side == 0 else wkey  # 這局的主體帳號
+        need[who] -= 1  # 少缺一局
+        got[who] += 1  # 多拿一局
+        left -= 1  # 剩餘名額減一
+        o = int(part_arrays["off"][local[game_index]])  # 落子的起點
+        codes = part_arrays["moves"][o:o + min(int(move_counts[game_index]), T_MAX)].tolist()  # 前 256 手的落子代碼
+        text = sgf_of(codes)  # 轉成競賽格式
+        if rows < 200:  # 寫出的棋譜讀回來是同樣的落子（重疊閘門與重播都解析這個格式）
+            assert [c * 512 + q for c, q in moves_of(text.encode())] == codes, "record does not read back"  # 抽驗前 200 局
+        if args.by_account:  # 依帳號成群寫出
+            held.append((who, key, "BW"[side], text))  # 先暫存
+        else:  # 依抽到的順序寫出
+            csv_writer.writerow([key, f"{who:016x}", "BW"[side], text])  # 直接寫一列
+        rows += 1  # 寫出的局數
+        ranks.append(int(black_ranks[game_index] if side == 0 else white_ranks[game_index]))  # 記下主體方的段位（黑方取 BR、白方取 WR）
+        years.append(int(year[game_index]))  # 記下這一局的對局年份
+    if held:  # 有暫存的列
+        order = {int(k): i for i, k in enumerate(rng.permutation(chosen))}  # 帳號的隨機順序
+        held.sort(key=lambda r: order[r[0]])  # 依帳號排序，同一帳號的列相鄰
+        for who, key, col, text in held:  # 逐列寫出
+            csv_writer.writerow([key, f"{who:016x}", col, text])  # 寫一列
+        del held  # 釋放記憶體
+    g_ = np.array(list(got.values()))  # 每個帳號拿到的局數
+    summary["folders"][name] = {"games_in_parts": int(len(eligible)), "eligible_games": int(len(idx)),  # 這組的計數：局數、合格局數、帳號數
+        "accounts_with_eligible_games": int(len(acc)), "accounts_meeting_need": int(len(pool)),  # 有合格局的帳號數與達到 need 的帳號數
+                                "busiest_cut_at_games": float(cap), "accounts_chosen": int(len(chosen)),  # 活躍門檻、選中帳號與寫出局數
+                                "games_written": rows, "accounts_with_8_or_more": int((g_ >= 8).sum()),  # 寫出的局數與有 8 局以上的帳號數
+                                "accounts_with_all_games": int((g_ >= args.games).sum()),  # 拿滿的帳號數與主體段位分布
+                                "subject_rank_counts": {str(k): int(v)  # 主體段位分布：段位 -> 局數
+                                    for k, v in zip(*np.unique(ranks, return_counts=True))},  # 取自 ranks 的相異值與出現次數
+                                "year_counts": {str(k): int(v)  # 年份分布
+                                    for k, v in zip(*np.unique(years, return_counts=True))}}  # 取自 years 的相異值與出現次數，結束字典
+    return group_parts, name, rows  # 組名與這組寫出的局數
+
+
 def main(argv=None):  # 命令列進入點
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
     parser.add_argument("--parts", nargs="+", required=True,  # 各段位資料夾的名稱與分段檔位置
@@ -81,82 +162,8 @@ def main(argv=None):  # 命令列進入點
         csv_writer = csv.writer(fh)  # CSV 寫入器
         csv_writer.writerow(["game_key", "account", "color", "sgf_content"])  # 表頭
         for grp in groups:  # 每組選一次
-            name = "+".join(grp)  # 組名（例如 3d+1d）
-            group_parts, zname = [], []  # 分段檔與各分段檔所屬的資料夾
-            for n in grp:  # 讀入這組的每個資料夾
-                zz = load(dirs[n])  # 讀這個資料夾的分段檔
-                group_parts += zz  # 把這個資料夾的分段檔串接到這一組
-                zname += [n] * len(zz)  # 每個分段檔記下它所屬的資料夾名稱
-            black_accounts, white_accounts = (np.concatenate([z["pb"] for z in group_parts]),  # 黑白雙方的帳號鍵
-                np.concatenate([z["pw"] for z in group_parts]))  # 白方帳號鍵：串接各分段檔的 pw
-            ha, move_counts = (np.concatenate([z["ha"] for z in group_parts]),  # 讓子數與手數
-                np.concatenate([z["len"] for z in group_parts]))  # 手數：串接各分段檔的 len
-            black_ranks, white_ranks, year = (np.concatenate([z["br"] for z in group_parts]),  # 段位與年份（只用於摘要）
-                np.concatenate([z["wr"] for z in group_parts]), np.concatenate([z["year"] for z in group_parts]))  # 白方段位與年份：同樣串接各分段檔
-            part = np.concatenate([np.full(len(z["len"]), i) for i, z in enumerate(group_parts)])  # 每局所在的分段檔編號
-            local = np.concatenate([np.arange(len(z["len"])) for z in group_parts])  # 每局在分段檔內的索引
-            eligible = (ha <= 0) & (move_counts >= args.min_moves)  # 無讓子且手數足夠
-            for i, part_arrays in enumerate(group_parts):  # 要使用的那些手裡不可有虛手
-                is_pass = (part_arrays["moves"] % 512) == 361  # 標出每一手是否為虛手
-                cs = np.concatenate([[0], np.cumsum(is_pass)])  # 虛手數的前綴和
-                end = part_arrays["off"] + np.minimum(part_arrays["len"], T_MAX)  # 每局使用到的結束位置
-                eligible[part == i] &= (cs[end] - cs[part_arrays["off"]]) == 0  # 前 256 手內有虛手就不合格
-            idx = np.flatnonzero(eligible)  # 合格對局的索引
-            acc, cnt = np.unique(np.concatenate([black_accounts[idx], white_accounts[idx]]), return_counts=True)  # 每個帳號的合格局數
-            cap = np.percentile(cnt, 100 - args.cap_pct)  # 最活躍帳號的局數門檻
-            pool = acc[(cnt >= args.need) & (cnt <= cap)]  # 局數夠、又不是最活躍的帳號
-            if args.deepen:  # 加深模式
-                pool = pool[np.isin(pool, np.fromiter(skip_acc, np.uint64, len(skip_acc)))]  # 只留先前選過的帳號
-            else:  # 一般模式
-                pool = pool[~np.isin(pool, np.fromiter(skip_acc, np.uint64, len(skip_acc)))] if skip_acc else pool  # 排除先前選過的帳號
-            chosen = rng.choice(pool, min(args.accounts, len(pool)), replace=False)  # 隨機抽出帳號
-            need = dict.fromkeys(chosen.tolist(), args.games)  # 每個帳號還缺幾局
-            got = dict.fromkeys(chosen.tolist(), 0)  # 每個帳號已拿到幾局
-            rows, ranks, years, left, held = 0, [], [], len(chosen) * args.games, []  # 計數、摘要用清單、剩餘名額、暫存的列
-            for game_index in rng.permutation(idx):  # 以隨機順序走過合格對局
-                if left <= 0:  # 名額已滿
-                    break  # 結束
-                b, wkey = int(black_accounts[game_index]), int(white_accounts[game_index])  # 這局的黑白帳號
-                nb, nw = need.get(b, 0), need.get(wkey, 0)  # 雙方各還缺幾局（未被選中者為 0）
-                if nb <= 0 and nw <= 0:  # 雙方都不需要
-                    continue  # 略過這局
-                part_arrays = group_parts[part[game_index]]  # 這局所在的分段檔
-                key = f"x:{zname[part[game_index]]}:{Path(str(part_arrays['key'][local[game_index]])).stem}"  # 棋局鍵 x:<資料夾>:<棋譜>
-                if key in skip_games:  # 先前已選過這局
-                    continue  # 不重複使用
-                side = 0 if nb >= nw else 1  # 給還缺比較多局的一方
-                who = b if side == 0 else wkey  # 這局的主體帳號
-                need[who] -= 1  # 少缺一局
-                got[who] += 1  # 多拿一局
-                left -= 1  # 剩餘名額減一
-                o = int(part_arrays["off"][local[game_index]])  # 落子的起點
-                codes = part_arrays["moves"][o:o + min(int(move_counts[game_index]), T_MAX)].tolist()  # 前 256 手的落子代碼
-                text = sgf_of(codes)  # 轉成競賽格式
-                if rows < 200:  # 寫出的棋譜讀回來是同樣的落子（重疊閘門與重播都解析這個格式）
-                    assert [c * 512 + q for c, q in moves_of(text.encode())] == codes, "record does not read back"  # 抽驗前 200 局
-                if args.by_account:  # 依帳號成群寫出
-                    held.append((who, key, "BW"[side], text))  # 先暫存
-                else:  # 依抽到的順序寫出
-                    csv_writer.writerow([key, f"{who:016x}", "BW"[side], text])  # 直接寫一列
-                rows += 1  # 寫出的局數
-                ranks.append(int(black_ranks[game_index] if side == 0 else white_ranks[game_index]))  # 記下主體方的段位（黑方取 BR、白方取 WR）
-                years.append(int(year[game_index]))  # 記下這一局的對局年份
-            if held:  # 有暫存的列
-                order = {int(k): i for i, k in enumerate(rng.permutation(chosen))}  # 帳號的隨機順序
-                held.sort(key=lambda r: order[r[0]])  # 依帳號排序，同一帳號的列相鄰
-                for who, key, col, text in held:  # 逐列寫出
-                    csv_writer.writerow([key, f"{who:016x}", col, text])  # 寫一列
-                del held  # 釋放記憶體
-            g_ = np.array(list(got.values()))  # 每個帳號拿到的局數
-            summary["folders"][name] = {"games_in_parts": int(len(eligible)), "eligible_games": int(len(idx)),  # 這組的計數：局數、合格局數、帳號數
-                "accounts_with_eligible_games": int(len(acc)), "accounts_meeting_need": int(len(pool)),  # 有合格局的帳號數與達到 need 的帳號數
-                                        "busiest_cut_at_games": float(cap), "accounts_chosen": int(len(chosen)),  # 活躍門檻、選中帳號與寫出局數
-                                        "games_written": rows, "accounts_with_8_or_more": int((g_ >= 8).sum()),  # 寫出的局數與有 8 局以上的帳號數
-                                        "accounts_with_all_games": int((g_ >= args.games).sum()),  # 拿滿的帳號數與主體段位分布
-                                        "subject_rank_counts": {str(k): int(v)  # 主體段位分布：段位 -> 局數
-                                            for k, v in zip(*np.unique(ranks, return_counts=True))},  # 取自 ranks 的相異值與出現次數
-                                        "year_counts": {str(k): int(v)  # 年份分布
-                                            for k, v in zip(*np.unique(years, return_counts=True))}}  # 取自 years 的相異值與出現次數，結束字典
+            group_parts, name, rows = select_group_games(grp, dirs, args, skip_acc, rng, skip_games, csv_writer,  # 處理這一組：選帳號、寫棋局、記摘要
+                    summary)  # 其餘引數
             n_rows += rows  # 累計總局數
             s_ = summary["folders"][name]  # 這組摘要的簡寫
             print(f"{name}: {s_['games_in_parts']} games, {s_['eligible_games']} eligible; accounts "  # 回報這組的結果

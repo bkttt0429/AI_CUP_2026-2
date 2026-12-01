@@ -70,8 +70,8 @@ def boot_mix(score_diff, question_sizes, cluster, n_boot, rng):  # 成對差的 
         "ci95": [float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))]}  # 重抽樣結果的 2.5 與 97.5 百分位
 
 
-def main(argv=None):  # 命令列進入點
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+def add_offsim_arguments(parser):  # 加入離線模擬評估的命令列選項
+    """main 的第一段：加入擬題池離線評估的命令列選項（融合文件、切分種子、微調步數、第二份文件、bootstrap 與平行切分檔等）；沒有回傳值。"""
     parser.add_argument("--tests-dir", default=str(ROOT / "data" / "tests_1111"))  # 官方 v2 檔所在資料夾
     parser.add_argument("--fusion", default=str(ROOT / "results" / "pid_fusion_v2ge.json"))  # 要評估的融合文件
     parser.add_argument("--ft-dir", default=str(WORK_ROOT / "pid_v2/seq_ft_offsim"))  # 擬題池微調向量的資料夾
@@ -91,6 +91,85 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--dump", default=None, help="the directory of the split files")  # 切分檔的資料夾
     parser.add_argument("--from-dumps", action="store_true",  # 讀回已算好的切分再做統計
         help="read the splits of --seeds from --dump instead of computing them")  # 說明：改從 --dump 讀 --seeds 的切分
+
+
+def score_and_calibrate_splits(comps, doc, args, runs, alt, rng, half):  # 統計各臂分數、校正權重並寫檔
+    """main 的後半段：以融合文件的權重計算各切分各臂的逐題分數，分組比較不同微調步數的成對差，再用各題池一半候選人校正權重並與文件權重比較，最後寫出結果 JSON；沒有回傳值。"""
+    mats = lambda r, t: [r["Z"][("seq", t)] if c == "seq" else r["Z"][c] for c in comps]  # noqa: E731  依成分順序取出某切分在某一臂的矩陣
+    fus = Fusion()  # 使用文件權重的融合
+    fus.w = np.asarray(doc["weights"], dtype=float)  # 直接套用文件的權重
+    out = {"document": Path(args.fusion).name, "holdout": args.holdout, "seeds": args.seeds,  # 結果 JSON 的骨架
+        "steps": args.steps, "scores": {}, "steps_diff": {}, "calibration": {}}  # 步數與三個待填的結果區塊
+    cat = lambda rs, f: np.concatenate([f(r) for r in rs])  # noqa: E731  把各切分的同一項串接
+    groups = {"pub2": [r for r in runs if r["pool"] == "pub2"],  # 依題池分組，另加兩池合計
+        "priv2": [r for r in runs if r["pool"] == "priv2"], "both": runs}  # priv2 的切分，以及兩池全部的切分
+    arms = [*args.steps, *(["mix"] if args.mix else []), *(["alt"] if alt is not None else [])]  # 所有要比較的臂
+    fus_alt = Fusion()  # 第二份文件的融合
+    fus_alt.w = np.asarray((alt or doc)["weights"], dtype=float)  # 沒有第二份文件時沿用主文件的權重
+    question_scores = {(id(r), t): per_question((fus_alt if t == "alt" else fus).scores(mats(r, t)), r["truth"])  # 每個切分、每一臂的逐題分數
+        for r in runs for t in arms}  # 涵蓋所有切分與所有臂
+    for g, group_runs in groups.items():  # 每個分組
+        question_sizes = cat(group_runs, lambda r: r["n"])  # 各題的局數
+        cluster = cat(group_runs, lambda r: np.char.add(r["pool"] + "|", r["truth"].astype(str)))  # 群集 = 題池＋候選人
+        out["scores"][g] = {}  # 這一組的分數
+        for arm in arms:  # 每一臂
+            x = cat(group_runs, lambda r: question_scores[(id(r), arm)])  # 串接各切分的逐題分數
+            out["scores"][g][str(arm)] = {"mix": mix(x, question_sizes),  # mix 與各局數的分數
+                **{str(m): float(x[question_sizes == m].mean()) for m in SIZES}}  # 各題目局數的平均分數
+        print(f"{g}: document weights, by fine-tune steps: "  # 印出這一組的分數
+            + "  ".join(f"t{t} mix {v_['mix']:.4f} (n=1 {v_['1']:.4f}, n=2 {v_['2']:.4f}, n=3 {v_['3']:.4f})"  # 各步數的 mix 與 1／2／3 局題分數
+                for t, v_ in out["scores"][g].items()), flush=True)  # 逐臂列出，立即輸出
+        for x_, y_ in ((50, 0), (100, 0), (100, 50), *[(t, 50) for t in args.steps if t not in (0, 50, 100)],  # 要比較的成對臂
+                *[("mix", t) for t in args.mix], ("alt", args.alt_step),  # mix 對各個 --mix 步數，alt 對 --alt-step
+                *([("alt", 50)] if args.alt_step != 50 else [])):  # --alt-step 不是 50 時再比 alt 對 50
+            if x_ in arms and y_ in arms:  # 兩臂都有算才比較
+                score_diff = cat(group_runs, lambda r: question_scores[(id(r), x_)] - question_scores[(id(r), y_)])  # 逐題的成對差
+                boot_result = boot_mix(score_diff, question_sizes, cluster, args.boot, rng)  # 對候選人做 bootstrap
+                boot_result["by_n"] = {str(m): float(score_diff[question_sizes == m].mean()) for m in SIZES}  # 各局數的平均差
+                out["steps_diff"][f"{g}: t{x_} vs t{y_}"] = boot_result  # 存進結果
+                print(f"   t{x_} vs t{y_}: {boot_result['diff']:+.4f} [{boot_result['ci95'][0]:+.4f}, "  # 印出差與區間
+                    f"{boot_result['ci95'][1]:+.4f}]  by n {({k: round(v_, 4) for k, v_ in boot_result['by_n'].items()})}",  # 訊息後半：區間上限與依題目局數的差
+                    flush=True)  # 立即輸出，結束呼叫
+    # 用題池自己的候選人校正權重：在一半候選人上擬合，在另一半計分
+    for arm in [x for x in args.steps if x > 0]:  # 每個有微調的步數
+        cal = {}  # 各題池的校正結果
+        for pool in ("pub2", "priv2"):  # 兩池各自校正，不混用
+            group_runs, H = groups[pool], half[pool]  # 這個題池的切分與候選人分半
+            d_all, n_all, cl_all, w_fit = [], [], [], []  # 收集差、局數、群集與擬合出的權重
+            for side in (0, 1):  # 雙向：用一半擬合、另一半計分
+                fit_rows = [np.flatnonzero((H[r["truth"]] == side) & r["primary"]) for r in group_runs]  # 擬合用：這一半候選人的擬合集題目
+                f2 = Fusion().fit([np.vstack(col)  # 在擬合集上擬合融合權重
+                        for col in zip(*[[M[i] for M in mats(r, arm)] for r, i in zip(group_runs, fit_rows)])],  # 各切分取擬合列，逐成分疊起
+                    np.concatenate([r["truth"][i] for r, i in zip(group_runs, fit_rows)]))  # 擬合列的正解串接
+                w_fit.append(f2.w)  # 記下這一半擬合出的權重
+                for split_run in group_runs:  # 每個切分
+                    te = np.flatnonzero(H[split_run["truth"]] != side)  # 計分用：另一半候選人的全部題目
+                    d_all.append(per_question(f2.scores([M[te] for M in mats(split_run, arm)]), split_run["truth"][te])  # 校正權重減文件權重的逐題差
+                        - question_scores[(id(split_run), arm)][te])  # 減去文件權重在測試列的分數
+                    n_all.append(split_run["n"][te])  # 收集計分題目的局數
+                    cl_all.append(split_run["truth"][te])  # 收集計分題目的正解候選人，當作群集
+            score_diff, question_sizes, cl = np.concatenate(d_all), np.concatenate(n_all), np.concatenate(cl_all)  # 合併兩個方向
+            boot_result = boot_mix(score_diff, question_sizes, cl, args.boot, rng)  # 對候選人做 bootstrap
+            boot_result["by_n"] = {str(m): float(score_diff[question_sizes == m].mean()) for m in SIZES}  # 各局數的平均差
+            rows_all = [np.flatnonzero(r["primary"]) for r in group_runs]  # 全部候選人的擬合集題目
+            f_all = Fusion().fit([np.vstack(col)  # 用全部候選人擬合權重；定案的 w11c＝兩池在 50 步的這組擬合值取平均（METHOD_NOTES 2.233）
+                    for col in zip(*[[M[i] for M in mats(r, arm)] for r, i in zip(group_runs, rows_all)])],  # 各切分取全部擬合集題目，逐成分疊起
+                np.concatenate([r["truth"][i] for r, i in zip(group_runs, rows_all)]))  # 這些題目的正解串接
+            boot_result["weights_half"] = [dict(zip(comps, w.tolist())) for w in w_fit]  # 兩半各自擬合的權重
+            boot_result["weights_all"] = dict(zip(comps, f_all.w.tolist()))  # 用全部候選人擬合的權重
+            cal[pool] = boot_result  # 存這個題池的結果
+            print(f"calibrated vs document weights, t{arm}, {pool}: {boot_result['diff']:+.4f} "  # 校正權重對文件權重的差與區間
+                f"[{boot_result['ci95'][0]:+.4f}, {boot_result['ci95'][1]:+.4f}]  by n {({k: round(v_, 4) for k, v_ in boot_result['by_n'].items()})}; "  # 訊息中段：區間與依題目局數的差
+                  f"weights fitted on all its candidates {({c: round(w, 2) for c, w in boot_result['weights_all'].items()})}",  # 以及用全部候選人擬合的權重
+                  flush=True)  # 立即輸出，結束呼叫
+        out["calibration"][str(arm)] = cal  # 依步數存校正結果
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
+    Path(args.out).write_text(to_json(out, indent=1) + "\n")  # 寫結果 JSON
+
+
+def main(argv=None):  # 命令列進入點
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+    add_offsim_arguments(parser)  # 定義這支評估程式的全部選項
     args = parser.parse_args(argv)  # 解析參數
     start_time = time.time()  # 計時起點
     import torch  # 只為載入嵌入模型，延後匯入
@@ -190,76 +269,7 @@ def main(argv=None):  # 命令列進入點
                 return 0  # 這個行程只負責一個切分
     if only:  # 指定的切分沒有算到
         sys.exit(f"split {args.only} was not computed (is the seed in --seeds?)")  # 以錯誤訊息結束
-    mats = lambda r, t: [r["Z"][("seq", t)] if c == "seq" else r["Z"][c] for c in comps]  # noqa: E731  依成分順序取出某切分在某一臂的矩陣
-    fus = Fusion()  # 使用文件權重的融合
-    fus.w = np.asarray(doc["weights"], dtype=float)  # 直接套用文件的權重
-    out = {"document": Path(args.fusion).name, "holdout": args.holdout, "seeds": args.seeds,  # 結果 JSON 的骨架
-        "steps": args.steps, "scores": {}, "steps_diff": {}, "calibration": {}}  # 步數與三個待填的結果區塊
-    cat = lambda rs, f: np.concatenate([f(r) for r in rs])  # noqa: E731  把各切分的同一項串接
-    groups = {"pub2": [r for r in runs if r["pool"] == "pub2"],  # 依題池分組，另加兩池合計
-        "priv2": [r for r in runs if r["pool"] == "priv2"], "both": runs}  # priv2 的切分，以及兩池全部的切分
-    arms = [*args.steps, *(["mix"] if args.mix else []), *(["alt"] if alt is not None else [])]  # 所有要比較的臂
-    fus_alt = Fusion()  # 第二份文件的融合
-    fus_alt.w = np.asarray((alt or doc)["weights"], dtype=float)  # 沒有第二份文件時沿用主文件的權重
-    question_scores = {(id(r), t): per_question((fus_alt if t == "alt" else fus).scores(mats(r, t)), r["truth"])  # 每個切分、每一臂的逐題分數
-        for r in runs for t in arms}  # 涵蓋所有切分與所有臂
-    for g, group_runs in groups.items():  # 每個分組
-        question_sizes = cat(group_runs, lambda r: r["n"])  # 各題的局數
-        cluster = cat(group_runs, lambda r: np.char.add(r["pool"] + "|", r["truth"].astype(str)))  # 群集 = 題池＋候選人
-        out["scores"][g] = {}  # 這一組的分數
-        for arm in arms:  # 每一臂
-            x = cat(group_runs, lambda r: question_scores[(id(r), arm)])  # 串接各切分的逐題分數
-            out["scores"][g][str(arm)] = {"mix": mix(x, question_sizes),  # mix 與各局數的分數
-                **{str(m): float(x[question_sizes == m].mean()) for m in SIZES}}  # 各題目局數的平均分數
-        print(f"{g}: document weights, by fine-tune steps: "  # 印出這一組的分數
-            + "  ".join(f"t{t} mix {v_['mix']:.4f} (n=1 {v_['1']:.4f}, n=2 {v_['2']:.4f}, n=3 {v_['3']:.4f})"  # 各步數的 mix 與 1／2／3 局題分數
-                for t, v_ in out["scores"][g].items()), flush=True)  # 逐臂列出，立即輸出
-        for x_, y_ in ((50, 0), (100, 0), (100, 50), *[(t, 50) for t in args.steps if t not in (0, 50, 100)],  # 要比較的成對臂
-                *[("mix", t) for t in args.mix], ("alt", args.alt_step),  # mix 對各個 --mix 步數，alt 對 --alt-step
-                *([("alt", 50)] if args.alt_step != 50 else [])):  # --alt-step 不是 50 時再比 alt 對 50
-            if x_ in arms and y_ in arms:  # 兩臂都有算才比較
-                score_diff = cat(group_runs, lambda r: question_scores[(id(r), x_)] - question_scores[(id(r), y_)])  # 逐題的成對差
-                boot_result = boot_mix(score_diff, question_sizes, cluster, args.boot, rng)  # 對候選人做 bootstrap
-                boot_result["by_n"] = {str(m): float(score_diff[question_sizes == m].mean()) for m in SIZES}  # 各局數的平均差
-                out["steps_diff"][f"{g}: t{x_} vs t{y_}"] = boot_result  # 存進結果
-                print(f"   t{x_} vs t{y_}: {boot_result['diff']:+.4f} [{boot_result['ci95'][0]:+.4f}, "  # 印出差與區間
-                    f"{boot_result['ci95'][1]:+.4f}]  by n {({k: round(v_, 4) for k, v_ in boot_result['by_n'].items()})}",  # 訊息後半：區間上限與依題目局數的差
-                    flush=True)  # 立即輸出，結束呼叫
-    # 用題池自己的候選人校正權重：在一半候選人上擬合，在另一半計分
-    for arm in [x for x in args.steps if x > 0]:  # 每個有微調的步數
-        cal = {}  # 各題池的校正結果
-        for pool in ("pub2", "priv2"):  # 兩池各自校正，不混用
-            group_runs, H = groups[pool], half[pool]  # 這個題池的切分與候選人分半
-            d_all, n_all, cl_all, w_fit = [], [], [], []  # 收集差、局數、群集與擬合出的權重
-            for side in (0, 1):  # 雙向：用一半擬合、另一半計分
-                fit_rows = [np.flatnonzero((H[r["truth"]] == side) & r["primary"]) for r in group_runs]  # 擬合用：這一半候選人的擬合集題目
-                f2 = Fusion().fit([np.vstack(col)  # 在擬合集上擬合融合權重
-                        for col in zip(*[[M[i] for M in mats(r, arm)] for r, i in zip(group_runs, fit_rows)])],  # 各切分取擬合列，逐成分疊起
-                    np.concatenate([r["truth"][i] for r, i in zip(group_runs, fit_rows)]))  # 擬合列的正解串接
-                w_fit.append(f2.w)  # 記下這一半擬合出的權重
-                for split_run in group_runs:  # 每個切分
-                    te = np.flatnonzero(H[split_run["truth"]] != side)  # 計分用：另一半候選人的全部題目
-                    d_all.append(per_question(f2.scores([M[te] for M in mats(split_run, arm)]), split_run["truth"][te])  # 校正權重減文件權重的逐題差
-                        - question_scores[(id(split_run), arm)][te])  # 減去文件權重在測試列的分數
-                    n_all.append(split_run["n"][te])  # 收集計分題目的局數
-                    cl_all.append(split_run["truth"][te])  # 收集計分題目的正解候選人，當作群集
-            score_diff, question_sizes, cl = np.concatenate(d_all), np.concatenate(n_all), np.concatenate(cl_all)  # 合併兩個方向
-            boot_result = boot_mix(score_diff, question_sizes, cl, args.boot, rng)  # 對候選人做 bootstrap
-            boot_result["by_n"] = {str(m): float(score_diff[question_sizes == m].mean()) for m in SIZES}  # 各局數的平均差
-            rows_all = [np.flatnonzero(r["primary"]) for r in group_runs]  # 全部候選人的擬合集題目
-            f_all = Fusion().fit([np.vstack(col)  # 用全部候選人擬合權重；定案的 w11c＝兩池在 50 步的這組擬合值取平均（METHOD_NOTES 2.233）
-                    for col in zip(*[[M[i] for M in mats(r, arm)] for r, i in zip(group_runs, rows_all)])],  # 各切分取全部擬合集題目，逐成分疊起
-                np.concatenate([r["truth"][i] for r, i in zip(group_runs, rows_all)]))  # 這些題目的正解串接
-            boot_result["weights_half"] = [dict(zip(comps, w.tolist())) for w in w_fit]  # 兩半各自擬合的權重
-            boot_result["weights_all"] = dict(zip(comps, f_all.w.tolist()))  # 用全部候選人擬合的權重
-            cal[pool] = boot_result  # 存這個題池的結果
-            print(f"calibrated vs document weights, t{arm}, {pool}: {boot_result['diff']:+.4f} "  # 校正權重對文件權重的差與區間
-                f"[{boot_result['ci95'][0]:+.4f}, {boot_result['ci95'][1]:+.4f}]  by n {({k: round(v_, 4) for k, v_ in boot_result['by_n'].items()})}; "  # 訊息中段：區間與依題目局數的差
-                  f"weights fitted on all its candidates {({c: round(w, 2) for c, w in boot_result['weights_all'].items()})}",  # 以及用全部候選人擬合的權重
-                  flush=True)  # 立即輸出，結束呼叫
-        out["calibration"][str(arm)] = cal  # 依步數存校正結果
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
-    Path(args.out).write_text(to_json(out, indent=1) + "\n")  # 寫結果 JSON
+    score_and_calibrate_splits(comps, doc, args, runs, alt, rng, half)  # 計分、比較步數與校正後寫出結果
     print(f"wrote {args.out} ({time.time() - start_time:.0f} s)")  # 回報
 
 

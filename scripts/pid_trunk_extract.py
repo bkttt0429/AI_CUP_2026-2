@@ -226,8 +226,8 @@ def aggregate_full(pooled_vecs, point_vecs, pos, lens):  # --full 的每局彙�
     return out  # 每局一列的矩陣
 
 
-def main(argv=None):  # 命令列進入點
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+def add_extract_arguments(parser):  # 加入主幹抽取的命令列選項
+    """main 的第一段：加入主幹向量抽取的命令列選項（三種輸入來源擇一、輸出、分片與節點、批次及檢查用選項）；沒有回傳值。"""
     src = parser.add_mutually_exclusive_group(required=True)  # 三種輸入來源擇一
     src.add_argument("--official", action="store_true")  # 原題池兩池
     src.add_argument("--official2", action="store_true",  # v2 新增池
@@ -252,6 +252,11 @@ def main(argv=None):  # 命令列進入點
         "trunk vectors (array `full`, [G, 4 x 384]); the 256-dim rows are then computed from the same vectors")  # 說明後半：full 陣列的形狀，256 維列由同一批向量算出
     parser.add_argument("--sym-seed", type=int, default=None, help="rotate / mirror every game by "  # 模擬重發：每局依種子與鍵選一種旋轉／鏡像（HD ≥ 2 的局不轉）
         "aicup_pid.symmetry.game_sym(key, sgf, seed) before the replay (simulated re-release; HD >= 2 games stay as they are)")  # 說明後半：重播前先轉，HD >= 2 的局維持原樣
+
+
+def main(argv=None):  # 命令列進入點
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+    add_extract_arguments(parser)  # 定義這支抽取程式的全部選項
     args = parser.parse_args(argv)  # 解析參數
     start_time = time.time()  # 計時起點
     shard, nshards = args.node * args.nshards + args.shard, args.nodes * args.nshards  # 換算成全域分片編號與總數
