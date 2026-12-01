@@ -42,179 +42,24 @@ import argparse  # 命令列參數
 import copy  # 複製網路作為 EMA
 import json  # 讀取留出清單、寫出訓練紀錄
 import math  # 餘弦學習率排程
-import multiprocessing as mp  # 平行讀取分段檔
-import os  # 行程記憶體、fork 與檔案描述子
 import sys  # 匯入路徑、輸出與結束碼
 import time  # 計時
 from pathlib import Path  # 以路徑物件處理檔案
 
 import numpy as np  # 棋局陣列與抽樣
-import pandas as pd  # 讀取玩家分折表與訓練集 CSV
 
 AICUP1 = Path.cwd()  # 須在 AI_CUP_2026-1 的根目錄執行
 sys.path[:0] = [str(AICUP1 / "src"), str(AICUP1 / "scripts/m_series")]  # 借用棋力 session 的模組（唯讀）
 import m88_seqid as M  # noqa: E402  M90 的模型、超參數與分段檔讀取函式
+sys.path.append(str(Path(__file__).resolve().parent))  # 讓同資料夾的 pid_seq_train_w 可被匯入（放在搜尋路徑最後，不影響其他模組的解析順序）
+import pid_seq_train_w as tw  # noqa: E402  共用的棋局載入、fork 驅動與訓練函式內的工具（本檔沿用）
 
 T = M.T_MAX  # 每局最多 256 手
 PROTO_GAMES = 16  # 評估用原型：每位玩家最多取這麼多局訓練棋局（固定的選擇）
 
 
-def _windows(pool, fn, files, w):  # 分批讀取分段檔，限制同時等待的數量
-    """The parts in order, at most w of them waiting in this process at a time. With pool.imap the workers ran ahead of the copy
-    into the big arrays and the waiting parts piled up: the processes of 2026-11-13 held 2.3 times the size of their arrays."""
-    for i in range(0, len(files), w):  # 每次 w 個檔
-        yield from pool.map(fn, files[i:i + w], chunksize=1)  # 這一批讀完才交出
-
-
-def _trim():  # 把釋放的記憶體還給系統
-    try:  # 沒有 libc 時略過
-        import ctypes  # 呼叫 C 函式庫
-        ctypes.CDLL("libc.so.6").malloc_trim(0)  # 把已釋放的分段檔緩衝區還給系統
-    except OSError:  # 找不到 libc
-        pass  # 不影響訓練
-
-
-def _rss_gb():  # 目前行程的常駐記憶體（GB）
-    with open("/proc/self/statm") as fh:  # Linux 的行程記憶體資訊
-        return int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 1e9  # 常駐頁數乘以頁大小
-
-
-SHARED = ("GL", "POS", "MOV", "LEN", "SUBJ")  # 可以放在共用記憶體的大陣列
-SHARED_ANON = False  # 由 main_fork 設定：大陣列放在匿名共用記憶體
-PRELOADED = None  # 由 main_fork 在每個 fork 出的訓練行程中設定：父行程讀好一次的棋局
-_KEEP = []  # 保留 mmap 物件的參照，避免共用記憶體被回收
-
-
-def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None, share_dir=None, ext_second=None, sup_ply=None, sup_stats=None, ext_deep=None):  # 把訓練棋局讀成補齊長度的陣列
-    """M90's training games as padded arrays (m88_seqid.load_games without the test part). The worker pool starts before any
-    large array exists and every part is written straight into preallocated arrays: the compute nodes run with strict
-    overcommit, and a pool forked from a large parent exhausted the node's commit limit in the rank session's first run."""
-    share = Path(share_dir) if share_dir else None  # 共用記憶體資料夾（有指定時）
-    if share is not None and (share / "DONE").exists():  # 每個工作只在共用記憶體準備一次的陣列（experiments/nano4/pid_seq_train_shared.sh）
-        G = {k: np.load(share / f"{k}.npy", mmap_mode="r") for k in SHARED}  # 以唯讀映射接上大陣列
-        G.update({k: np.load(share / f"{k}.npy") for k in ("key", "pid", "fold")})  # 小陣列直接讀入
-        log(f"games attached from {share}: {len(G['key'])} ({G['GL'].nbytes / 1e9:.1f} GB shared; process memory {_rss_gb():.1f} GB); games of fold 0: {int((G['fold'] == 0).sum())}")  # 回報接上的局數與記憶體
-        return G  # 直接回傳
-    if share is not None:  # 由這個行程建立共用陣列
-        share.mkdir(parents=True, exist_ok=True)  # 建立資料夾
-
-    def alloc(name, shape, dtype, fill=0):  # 有要求時放在共用記憶體：同一工作的每個網路都映射同一批頁面
-        if share is None and SHARED_ANON:  # 匿名共用映射：fork 出的訓練行程（main_fork）讀同一批頁面，記憶體只算一次
-            import mmap  # 記憶體映射
-            nbytes = int(np.prod(shape)) * np.dtype(dtype).itemsize  # 需要的位元組數
-            mm = mmap.mmap(-1, max(nbytes, 1), flags=mmap.MAP_SHARED | mmap.MAP_ANONYMOUS, prot=mmap.PROT_READ | mmap.PROT_WRITE)  # 建立可讀寫的匿名共用映射
-            _KEEP.append(mm)  # 保留參照，避免被回收
-            arr = np.frombuffer(mm, dtype=dtype, count=int(np.prod(shape))).reshape(shape)  # 以映射建立陣列
-            if fill != 0:  # 需要非零的初值
-                arr[:] = fill  # 填入初值
-            return arr  # 回傳共用陣列
-        if share is None:  # 不共用
-            return np.zeros(shape, dtype) if fill == 0 else np.full(shape, fill, dtype)  # 一般的行程內陣列
-        arr = np.lib.format.open_memmap(share / f"{name}.npy", mode="w+", dtype=dtype, shape=shape)  # 在共用記憶體資料夾建立 .npy 映射
-        if fill != 0:  # 需要非零的初值
-            arr[:] = fill  # 填入初值
-        return arr  # 回傳映射陣列
-
-    files, folds = [], []  # 儲存分片的分段檔與各自的折
-    for d in M.DIRS:  # M90 的三個主幹向量資料夾
-        for f in range(0 if all_folds else 1, 5):  # 第 0 折的儲存分段檔只有 --all-folds 時才打開
-            fs = sorted((d / f"fold{f}").glob("games_s*_p*.csv"))  # 這一折的分段檔
-            fs = fs[:12] if smoke else fs  # 煙霧測試只取前 12 個
-            files += fs  # 加入清單
-            folds += [f] * len(fs)  # 記錄每個檔的折
-    files2 = [f for k in (0, 1, 2) for f in sorted((AICUP1 / f"results/m90_ply{k}").glob("ply_*.npz")) if not f.name.endswith(".tmp.npz")]  # M90 另外抽取的逐手分段檔（略過暫存檔）
-    files2 = files2[:20] if smoke else files2  # 煙霧測試只取前 20 個
-    ext_own = {}  # 外部棋局鍵 → 帳號
-    if ext_ply:  # 與 M90 相同的分段格式（key、LEN、SUBJ、POS、MOV、GLQ；相同的量化統計）
-        empty = [str(d) for d in ext_ply if not any(Path(d).glob("ply_x_*.npz"))]  # 沒有任何分段檔的資料夾
-        if empty:  # 以前缺資料夾時會在沒有警告的情況下少讀資料（METHOD_NOTES 2.148）
-            raise FileNotFoundError(f"external ply folders without parts: {empty}")  # 直接中止
-        fx = sorted(f for d in ext_ply for f in Path(d).glob("ply_x_*.npz") if not f.name.endswith(".tmp.npz"))  # 外部棋局的分段檔
-        files2 += fx[:5] if smoke else fx  # 煙霧測試只取前 5 個
-        import csv  # 讀取 select.csv
-        csv.field_size_limit(10 ** 9)  # 棋譜欄位很長，放寬欄位上限
-        for sel in ext_select:  # 每個選取檔
-            with open(sel, newline="") as fh:  # 開檔
-                ext_own.update((r["game_key"], "x:" + r["account"]) for r in csv.DictReader(fh))  # 外部帳號加上 x: 前綴，與競賽玩家區分
-    deep_keys = set()  # METHOD_NOTES 2.126：為先前選過的帳號加入「更多」棋局的選取（也列在 --ext-select 中）；訓練程式可用 --no-deep 排除它們
-    if ext_ply and ext_deep:  # 有指定較深的選取時
-        for sel in ext_deep:  # 每個較深的選取檔
-            with open(sel, newline="") as fh:  # 開檔
-                deep_keys.update(r["game_key"] for r in csv.DictReader(fh))  # 記下其棋局鍵
-    sec = {}  # METHOD_NOTES 2.73：外部棋局的「另一位」對局者（當該帳號也參與訓練時）：棋局鍵 -> (玩家, 執色 0 / 1)
-    if ext_ply and ext_second:  # 有指定第二方的清單時
-        for f in ext_second:  # 每個 second.csv
-            with open(f, newline="") as fh:  # 開檔
-                sec.update((r["game_key"], ("x:" + r["account"], 0 if r["color"] == "B" else 1)) for r in csv.DictReader(fh))  # 棋局鍵 → (另一方的帳號, 其執色)
-        sec = {k: v for k, v in sec.items() if k in ext_own}  # 只留有載入的外部棋局
-    with mp.get_context("fork").Pool(12) as pool:  # 在配置大陣列之前啟動工作行程池
-        n1 = pool.map(M.count_part, files, chunksize=8)  # 每個儲存分段檔的局數
-        n2 = pool.map(M.count_m90, files2, chunksize=8)  # 每個逐手分段檔的局數
-        n_old, N = int(sum(n1)), int(sum(n1)) + int(sum(n2))  # 儲存分片的局數與總局數
-        NA = N + len(sec)  # 預留第二方副本的空間（上限；陣列之後會截到實際用到的長度）
-        GL, POS, MOV = alloc("GL", (NA, T, 128), np.float16), alloc("POS", (NA, T), np.int16, 362), alloc("MOV", (NA, T), np.int8)  # 主幹向量、落點（362＝補齊）與執色
-        LEN, SUBJ, keys, pids, a = alloc("LEN", (NA,), np.int16), alloc("SUBJ", (NA,), np.int8), [], [], 0  # 手數、主體執色、棋局鍵、玩家與寫入位置
-        for x in _windows(pool, M.read_part, files, 12):  # 逐一讀入儲存分段檔
-            b = a + len(x[0])  # 這一檔的結束位置
-            keys.append(x[0]); pids.append(x[1])  # 收集棋局鍵與玩家
-            GL[a:b], POS[a:b], MOV[a:b], LEN[a:b], SUBJ[a:b] = x[2], x[3], x[4], x[5], x[6]  # 直接寫進預先配置的陣列
-            a = b  # 移到下一段
-        assert a == n_old, (a, n_old)  # 局數必須與計數一致
-        for x in _windows(pool, M.read_m90, files2, 48):  # 逐一讀入逐手分段檔（含外部棋局）
-            b = a + len(x[0])  # 這一檔的結束位置
-            keys.append(x[0])  # 收集棋局鍵（擁有者稍後查表）
-            GL[a:b], POS[a:b], MOV[a:b], LEN[a:b], SUBJ[a:b] = x[1], x[2], x[3], x[4], x[5]  # 寫進陣列
-            a = b  # 移到下一段
-        assert a == N, (a, N)  # 總局數必須一致
-    _trim()  # 把讀檔用過的記憶體還給系統
-    key, pid = np.concatenate(keys), np.concatenate(pids)  # 全部棋局鍵與儲存分片各局的玩家
-    fold = np.concatenate([np.full(n, f, np.int8) for n, f in zip(n1, folds)])  # 儲存分片各局的折
-    tab = pd.read_csv(AICUP1 / "splits/player_folds.csv", dtype={"player_id": str}).set_index("player_id")["fold"]  # 玩家 → 折
-    own = {}  # 棋局鍵 → 擁有者
-    for f_ in sorted((AICUP1 / "data/training").glob("train_*.csv")):  # 各等級的訓練集 CSV
-        c = pd.read_csv(f_, usecols=["player_id", "game_id", "rank"], dtype=str)  # 只讀需要的欄
-        own.update(zip(c["rank"] + ":" + c["game_id"], c["player_id"]))  # 棋局鍵＝等級:棋局編號
-    own.update(ext_own)  # 加上外部棋局的帳號
-    p2 = np.array([own[k] for k in key[n_old:]])  # 逐手分段檔各局的擁有者
-    pid = np.concatenate([pid, p2])  # 合併成全部棋局的玩家
-    fold = np.concatenate([fold, np.array([int(tab.get(p, -9)) for p in p2], np.int8)])  # 逐手分段檔各局的折（沒有折的記為 -9）
-    second = np.zeros(N, bool)  # 是否為第二方的副本
-    if sec:  # 同一盤已存的棋再從另一位對局者的角度讀一次（主體執色對調、改用該玩家的編號）
-        src = np.array([i for i in range(n_old, N) if key[i] in sec], np.int64)  # 有第二方的外部棋局
-        n2_ = len(src)  # 副本數
-        want = np.array([sec[k][1] for k in key[src]], np.int8)  # 第二方的執色
-        bad = int((want != 1 - SUBJ[src]).sum())  # 執色不是原主體另一方的列數
-        if bad:  # 資料不一致
-            raise ValueError(f"{bad} second-side rows whose colour is not the other side of the stored subject")  # 中止
-        for j in range(0, n2_, 20000):  # 每次複製 2 萬局
-            r = src[j:j + 20000]  # 這一批的來源列
-            GL[N + j:N + j + len(r)], POS[N + j:N + j + len(r)], MOV[N + j:N + j + len(r)], LEN[N + j:N + j + len(r)] = GL[r], POS[r], MOV[r], LEN[r]  # 複製到預留的空間
-        SUBJ[N:N + n2_] = want  # 主體改成另一方
-        key = np.concatenate([key, key[src]])  # 副本沿用原本的棋局鍵
-        pid = np.concatenate([pid, np.array([sec[k][0] for k in key[src]])])  # 擁有者改成另一方的帳號
-        fold = np.concatenate([fold, np.full(n2_, -9, np.int8)])  # 外部帳號沒有折
-        second = np.concatenate([second, np.ones(n2_, bool)])  # 標記為第二方副本
-        log(f"second side: {n2_} external games are read once more from the other player's side ({len(set(pid[N:].tolist()))} players)")  # 回報副本數與帳號數
-        N += n2_  # 更新總局數
-    GL, POS, MOV, LEN, SUBJ = GL[:N], POS[:N], MOV[:N], LEN[:N], SUBJ[:N]  # 截到實際用到的長度
-    log(f"games loaded: {N} ({n_old} stored of folds {'0-4' if all_folds else '1-4'} + {N - n_old} extracted; {GL.nbytes / 1e9:.1f} GB; process memory {_rss_gb():.1f} GB); "  # 回報載入的局數與記憶體
-        f"games of fold 0: {int((fold == 0).sum())}, {'TRAINED ON (--all-folds)' if all_folds else 'left out everywhere'}")  # 以及第 0 折是否參與訓練
-    if share is not None:  # 建立共用陣列的行程
-        for arr in (GL, POS, MOV, LEN, SUBJ):  # 每個映射陣列
-            arr.flush()  # 寫回共用記憶體
-        np.save(share / "key.npy", key); np.save(share / "pid.npy", pid); np.save(share / "fold.npy", fold)  # 小陣列另外存檔
-        (share / "DONE").write_text("ok\n")  # 標記準備完成，其他網路可以接上
-        log(f"arrays shared in {share}")  # 回報
-    sup_idx, SUPD = np.full(N, -1, np.int32), None  # 有監督特徵的列索引（-1＝沒有）與資料
-    if sup_ply:  # METHOD_NOTES 2.88（探針 B）：部分棋局的有監督逐手特徵，補齊方式同 GL，也以同樣方式共用
-        sys.path.insert(0, str(Path(__file__).resolve().parent))  # 讓同目錄的 pid_sup 可以匯入
-        import pid_sup  # 有監督特徵的讀取與放置
-        sup_idx, SUPD = pid_sup.dense(pid_sup.load_sup(sup_ply, sup_stats), key.tolist(), T, alloc=lambda shape, dtype: alloc("SUP", shape, dtype))  # 依棋局鍵排成補齊的陣列
-        log(f"supervised per-ply features: {int((sup_idx >= 0).sum())} of {N} games, {SUPD.shape[2]} dimensions ({SUPD.nbytes / 1e9:.1f} GB)")  # 回報涵蓋的局數與維數
-    deep = np.fromiter((k in deep_keys for k in key.tolist()), bool, len(key)) if deep_keys else np.zeros(len(key), bool)  # 每局是否屬於較深的選取
-    if deep_keys:  # 有較深的選取時
-        log(f"deeper selections: {int(deep.sum())} of the loaded games ({len(set(pid[deep].tolist()))} accounts)")  # 回報局數與帳號數
-    return dict(key=key, pid=pid, GL=GL, POS=POS, MOV=MOV, LEN=LEN, SUBJ=SUBJ, fold=fold, second=second, sup_idx=sup_idx, SUP=SUPD, deep=deep)  # 全部棋局的陣列
+_rss_gb, load_games = tw._rss_gb, tw.load_games  # 常駐記憶體讀數與棋局載入：與 pid_seq_train_w.py 相同，直接沿用（共享記憶體的旗標與預載資料也放在該模組）
+pid_sup = None  # 有監督特徵的工具模組；main 在 --sup-dims 時才匯入並綁到這個名稱
 
 
 def main(argv=None):  # 訓練一個序列網路
@@ -322,8 +167,8 @@ def main(argv=None):  # 訓練一個序列網路
     name = f"{v}_{a.tag}{'_smoke' if a.smoke else ''}"  # 這個網路的名稱
     dev = "cuda"  # 在 GPU 上訓練
     log(f"net {name}: steps {steps} (cosine horizon {horizon}), dropout {a.drop}, ply mask up to {a.mask}, EMA {a.ema}, seed {a.seed}; GPU {torch.cuda.get_device_name(0)}")  # 回報主要設定
-    G = PRELOADED if PRELOADED is not None else load_games(a.smoke, log, a.all_folds, a.ext_ply, a.ext_select, a.share_dir, a.ext_second, a.sup_ply, a.sup_stats, a.ext_deep)  # fork 模式用父行程讀好的棋局，否則自己讀
-    if PRELOADED is not None:  # 共用父行程的棋局時
+    G = tw.PRELOADED if tw.PRELOADED is not None else load_games(a.smoke, log, a.all_folds, a.ext_ply, a.ext_select, a.share_dir, a.ext_second, a.sup_ply, a.sup_stats, a.ext_deep)  # fork 模式用父行程讀好的棋局，否則自己讀
+    if tw.PRELOADED is not None:  # 共用父行程的棋局時
         log(f"games shared by the job: {len(G['key'])} ({G['GL'].nbytes / 1e9:.1f} GB, read once; this process holds {_rss_gb():.1f} GB)")  # 回報共用的資料量與本行程的記憶體
     if a.prepare_only:  # 只建立共用陣列
         return 0  # 結束
@@ -425,12 +270,7 @@ def main(argv=None):  # 訓練一個序列網路
 
     def rank_draw(pop, k):  # 從一個族群的同一等級（或等級帶）抽 k 位玩家，人數不足時放寬
         """k players of one level (or band) of a population; widened to the nearest levels when the level is short."""
-        ids, lv, share = strata[pop]  # 族群的玩家、等級與比例
-        c = rng.choice(len(share), p=share)  # 依玩家數比例抽一個等級
-        w = 0 if a.rank_ep == "class" else 1  # class 只取同一等級，band 含上下相鄰等級
-        while (np.abs(lv - c) <= w).sum() < k:  # 人數不足
-            w += 1  # 擴大範圍
-        return rng.choice(ids[np.abs(lv - c) <= w], k, replace=False)  # 不重複抽出 k 位
+        return tw.draw_by_rank(pop, k, a, rng, strata)  # 本體在 pid_seq_train_w.py 的 draw_by_rank（重複函式合併後的共用版本）
 
     rng = np.random.default_rng(990 + v + 1000 * a.seed)  # 抽樣用的亂數產生器
     torch.manual_seed(990 + v + 1000 * a.seed)  # 網路初始化的種子
@@ -495,23 +335,10 @@ def main(argv=None):  # 訓練一個序列網路
 
     def sup_in(rows_, gl_):  # 批次輸入加上有監督特徵
         """The batch's input with the supervised features in their dimensions (--sup-dims); unchanged without the option."""
-        if not a.sup_dims:  # 不放有監督特徵
-            return gl_  # 原樣回傳
-        si = sup_idx[rows_]  # 各局的有監督特徵列
-        z = torch.zeros(len(rows_), T, G["SUP"].shape[2], device=dev)  # 沒有特徵的局補零
-        has = np.flatnonzero(si >= 0)  # 有特徵的局
-        if len(has):  # 至少一局有特徵
-            z[torch.as_tensor(has, device=dev)] = tb(G["SUP"][si[has]]).float()  # 填入其特徵
-        return pid_sup.put(gl_.float(), z, net.mu, net.sd, a.sup_dims, a.sup_only)  # 放進指定的輸入維度
+        return tw.sup_input(rows_, gl_, G, a, dev, net, sup_idx, tb, pid_sup)  # 本體在 pid_seq_train_w.py 的 sup_input（重複函式合併後的共用版本）
 
     def embed(model, rows):  # 算出一批棋局的身分向量
-        model.eval()  # 推論模式
-        res = np.zeros((len(rows), M.D_OUT), np.float32)  # 每局一個向量
-        with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 不算梯度、使用 bf16
-            for i in range(0, len(rows), 1024):  # 每批 1024 局
-                r = rows[i:i + 1024]  # 這一批的列
-                res[i:i + 1024] = model(sup_in(r, tb(G["GL"][r])), tb(G["POS"][r].astype(np.int64)), tb(G["MOV"][r].astype(np.int64)), tb(G["LEN"][r].astype(np.int64)), tb(G["SUBJ"][r].astype(np.int64))).float().cpu().numpy()  # 前向傳播並存回
-        return res  # 回傳全部向量
+        return tw.embed_rows(model, rows, G, sup_in, tb)  # 本體在 pid_seq_train_w.py 的 embed_rows（重複函式合併後的共用版本）
 
     # 評估集：第 v 折（沒看過）與訓練折（看過）的留出自有棋局；原型取自非留出的棋局，折 != 0（程式用 allowed：--all-folds 時也含第 0 折）
     ev_ok = ~is_held & allowed & ~is_ext[owner]  # 留出紀錄以競賽玩家作為比對庫
@@ -524,20 +351,7 @@ def main(argv=None):  # 訓練一個序列網路
     unseen = fold[hk] == v  # 屬於網路 v 沒看過的折
 
     def evaluate(model, step, label):  # 留出棋局的辨識準確率（只作紀錄）
-        E = embed(model, proto_rows)  # 原型棋局的向量
-        Pm = np.zeros((C, M.D_OUT), np.float32)  # 每位玩家的原型
-        np.add.at(Pm, owner[proto_rows], E)  # 加總同一玩家的向量
-        has = np.linalg.norm(Pm, axis=1) > 0  # 有原型的玩家
-        Pm /= np.maximum(np.linalg.norm(Pm, axis=1, keepdims=True), 1e-12)  # 正規化成單位向量
-        S = embed(model, hk) @ Pm.T  # 留出棋局對每位玩家的餘弦
-        S[:, ~has] = -9.0  # 沒有原型的玩家排到最後
-        r = (S > S[np.arange(len(hk)), owner[hk]][:, None]).sum(1)  # 正解玩家的名次（0＝第一）
-        res = {"step": step, "state": label}  # 這次評估的結果
-        for nm, s in (("seen", ~unseen), ("unseen", unseen)):  # 看過與沒看過的玩家分開統計
-            if s.any():  # 有這類棋局
-                res[nm] = {"n": int(s.sum()), "top1": float((r[s] == 0).mean()), "top5": float((r[s] < 5).mean()), "top20": float((r[s] < 20).mean())}  # top-1／top-5／top-20 命中率
-        log(f"  step {step} [{label}]: held-out own games among {int(has.sum())} players: " + "; ".join(f"{k} ({x['n']}) top-1 / top-5 / top-20 {x['top1']:.3f} / {x['top5']:.3f} / {x['top20']:.3f}" for k, x in res.items() if isinstance(x, dict)))  # 回報看過與沒看過玩家的 top-1／top-5／top-20
-        return res  # 回傳結果
+        return tw.evaluate_unseen(model, step, label, C, embed, hk, log, owner, proto_rows, unseen)  # 本體在 pid_seq_train_w.py 的 evaluate_unseen（重複函式合併後的共用版本）
 
     sym_tab = None  # 棋盤對稱的落點對照表
     if a.sym_aug:  # [8, 363]：每個點在各棋盤對稱下的去處（361＝虛手與 362＝補齊維持不變）
@@ -710,54 +524,7 @@ def main_fork(argv):  # 同一份棋局 fork 出多個訓練行程
     A trainer sets its GPU before CUDA starts and writes to its log. Why: on the shared nodes every private copy (95-180 GB)
     is slow to allocate when the page cache is full, and eight copies run into the node's commit limit; /dev/shm is not
     reliable (it was full of another user's files on 25a-hgpn069)."""
-    global SHARED_ANON, PRELOADED  # 要設定模組層級的變數
-    import shlex  # 拆解規格檔每一行的參數
-    ap = argparse.ArgumentParser()  # fork 模式自己的參數
-    ap.add_argument("--fork", required=True)  # 規格檔
-    ap.add_argument("--smoke", action="store_true")  # 煙霧測試
-    ap.add_argument("--all-folds", action="store_true")  # 第 0 折也讀入
-    ap.add_argument("--ext-ply", nargs="*", default=None)  # 外部棋局的逐手分段檔資料夾
-    ap.add_argument("--ext-select", nargs="*", default=None)  # 外部帳號的 select.csv
-    ap.add_argument("--ext-second", nargs="*", default=None)  # 第二方的清單
-    ap.add_argument("--sup-ply", nargs="*", default=None)  # 有監督逐手特徵的資料夾
-    ap.add_argument("--sup-stats", default=None)  # 有監督特徵的尺度檔
-    ap.add_argument("--ext-deep", nargs="*", default=None)  # 較深的選取
-    a = ap.parse_args(argv)  # 解析參數
-    t0 = time.time()  # 計時起點
-    log = lambda s_: print(f"{s_} ({time.time() - t0:.0f} s)", flush=True)  # noqa: E731  印出訊息與經過的秒數
-    specs = [shlex.split(line) for line in Path(a.fork).read_text().splitlines() if line.strip() and not line.startswith("#")]  # 規格檔的每一行（略過空行與註解行）
-    SHARED_ANON = True  # 大陣列放在匿名共用記憶體
-    G = load_games(a.smoke, log, a.all_folds, a.ext_ply, a.ext_select, None, a.ext_second, a.sup_ply, a.sup_stats, a.ext_deep)  # 棋局只讀一次
-    for k in SHARED:  # 共用的大陣列
-        G[k].flags.writeable = False  # 訓練行程只讀；任何誤寫都會被所有行程看到
-    data = (["--smoke"] if a.smoke else []) + (["--all-folds"] if a.all_folds else []) + (["--ext-ply", *a.ext_ply] if a.ext_ply else []) + (["--ext-select", *a.ext_select] if a.ext_select else []) + (["--ext-second", *a.ext_second] if a.ext_second else []) + (["--sup-ply", *a.sup_ply] if a.sup_ply else []) + (["--sup-stats", a.sup_stats] if a.sup_stats else []) + (["--ext-deep", *a.ext_deep] if a.ext_deep else [])  # 資料相關的參數原樣轉給每個訓練行程
-    pids = {}  # 子行程編號 → 紀錄檔
-    for gpu, logfile, *rest in specs:  # 每一行規格一個訓練行程
-        sys.stdout.flush()  # fork 前清空輸出緩衝，避免重複輸出
-        pid = os.fork()  # 建立子行程（與父行程共用記憶體頁面）
-        if pid == 0:  # 子行程
-            try:  # 任何錯誤都要讓子行程以非零結束
-                os.environ["CUDA_VISIBLE_DEVICES"] = gpu  # 在 CUDA 啟動前指定 GPU
-                fd = os.open(logfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)  # 開啟這個訓練行程的紀錄檔
-                os.dup2(fd, 1); os.dup2(fd, 2)  # 標準輸出與標準錯誤都導到紀錄檔
-                sys.stdout = os.fdopen(1, "w", buffering=1); sys.stderr = os.fdopen(2, "w", buffering=1)  # 以行緩衝重新開啟
-                PRELOADED = G  # 讓 main 直接使用父行程讀好的棋局
-                rc = main(rest + data)  # 以這一行的參數訓練
-            except BaseException:  # noqa: BLE001  任何例外（含中斷）都記為失敗
-                import traceback  # 印出堆疊
-                traceback.print_exc()  # 寫進紀錄檔
-                rc = 1  # 記為失敗
-            sys.stdout.flush(); sys.stderr.flush()  # 結束前清空輸出
-            os._exit(int(rc or 0))  # 直接結束子行程，不執行父行程的清理
-        pids[pid] = logfile  # 父行程記下子行程
-        log(f"trainer {pid} on GPU {gpu}: {' '.join(rest)} -> {logfile}")  # 回報啟動的訓練行程
-    failed = 0  # 是否有失敗
-    while pids:  # 等待所有子行程
-        pid, status = os.wait()  # 任一子行程結束
-        ok = os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0  # 是否正常結束
-        log(f"trainer {pid} ({pids.pop(pid)}) {'done' if ok else 'FAILED'}")  # 回報結果
-        failed |= not ok  # 累計失敗
-    return int(failed)  # 有失敗時回傳 1
+    return tw.fork_networks(argv, main)  # 本體在 pid_seq_train_w.py 的 fork_networks（重複函式合併後的共用版本）
 
 
 if __name__ == "__main__":  # 直接執行時

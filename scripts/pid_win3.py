@@ -70,6 +70,10 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（W3 變體）
     """Adds the window encoder(s) to a built m88_seqid.SeqID (in place) and returns it."""
     import torch  # 延後匯入
     from torch import nn  # 神經網路模組
+    import sys  # 調整搜尋路徑
+    from pathlib import Path  # 取本檔所在的資料夾
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # 讓同資料夾的 pid_win 可以匯入
+    import pid_win  # 共用的前向函式 seq_forward
     size, ch = int(cfg.get("size", 9)), int(cfg.get("ch", 64))  # 視窗大小與通道數
     prev, own2, depth = bool(cfg.get("prev")), bool(cfg.get("own2")), int(cfg.get("depth", 0))  # 變體的開關與殘差塊數
     assert size % 2 == 1 and 3 <= size <= 19 and 0 <= depth <= 8 and not cfg.get("age") and not cfg.get("exact")  # 視窗為 3–19 的奇數、殘差塊 0–8 個；這裡不支援棋子年齡與精確盤面
@@ -121,15 +125,7 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（W3 變體）
             return res  # 回傳輸出，形狀 [B, T, D]
 
     class SeqIDW3(base):  # 帶 W3 視窗的序列網路
-        def forward(self, gl, pos, mov, length, subj):  # 與 SeqID.forward 相同，只多了視窗一項
-            B, T = pos.shape  # 批次大小與手數
-            x = (self.gl((gl.float() - self.mu) / self.sd) + self.pos(pos) + self.side((mov == subj[:, None]).long()) + self.col(mov)  # 主幹向量、落點、是否主體方、顏色的嵌入相加
-                + self.tpos(torch.arange(T, device=pos.device))[None] + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2)))  # 再加手序位置與兩種位移（對上一手、對自己上一手）的嵌入
-            x = x + self.win(pos, mov).to(x.dtype)  # 加上視窗向量
-            x = torch.cat([self.cls.expand(B, -1, -1), self.norm(x)], dim=1)  # 前面接上 [CLS]
-            pad = torch.arange(T + 1, device=pos.device)[None] > length[:, None]  # 補齊遮罩：位置 0 是 [CLS]，超過局長的位置不參與注意力
-            h = self.enc(x, src_key_padding_mask=pad)[:, 0]  # Transformer 編碼後取 [CLS]
-            return torch.nn.functional.normalize(self.head(h).float(), dim=-1)  # 主體方的單位向量
+        forward = pid_win.seq_forward  # 與 SeqID.forward 相同，只多了視窗一項：本體在 pid_win.seq_forward（三個視窗模組共用）
 
     net.win = Win3().to(net.gl.weight.device)  # 編碼器放到網路所在的裝置
     net.__class__ = SeqIDW3  # 就地換掉類別，forward 多了視窗

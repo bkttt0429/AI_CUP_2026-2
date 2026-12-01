@@ -25,14 +25,10 @@ scripts/pid_seq_train_w.py:main.rank_draw
 scripts/pid_seq_train_w.py:main.sup_in
 scripts/pid_seq_train_w.py:main_fork
 scripts/pid_seq_train_w2.py:<module>
-scripts/pid_seq_train_w2.py:_windows
-scripts/pid_seq_train_w2.py:load_games
 scripts/pid_seq_train_w2.py:main.rank_draw
 scripts/pid_seq_train_w2.py:main.sup_in
 scripts/pid_seq_train_w2.py:main_fork
 scripts/pid_seq_train_w3.py:<module>
-scripts/pid_seq_train_w3.py:_windows
-scripts/pid_seq_train_w3.py:load_games
 scripts/pid_seq_train_w3.py:main.rank_draw
 scripts/pid_seq_train_w3.py:main.sup_in
 scripts/pid_seq_train_w3.py:main_fork

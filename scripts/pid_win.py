@@ -49,6 +49,19 @@ def windows(pos, mov, size):  # 組出每一手落點周圍的視窗
     return board.gather(2, idx), ok  # 視窗格子與有落點的遮罩
 
 
+def seq_forward(self, gl, pos, mov, length, subj):  # 帶視窗輸入的序列網路前向（pid_win、pid_win2、pid_win3 的網路類別共用）
+    """與 m88_seqid.SeqID.forward 相同，只多了視窗向量 self.win(pos, mov) 一項；回傳每局主體方的單位向量。"""
+    import torch  # 延後匯入，模組本身不依賴 torch
+    B, T = pos.shape  # 批次大小與手數
+    x = (self.gl((gl.float() - self.mu) / self.sd) + self.pos(pos) + self.side((mov == subj[:, None]).long()) + self.col(mov)  # 主幹向量、落點、是否主體方、顏色的嵌入相加
+        + self.tpos(torch.arange(T, device=pos.device))[None] + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2)))  # 再加手序位置與兩種位移（對上一手、對自己上一手）的嵌入
+    x = x + self.win(pos, mov).to(x.dtype)  # 加上視窗向量
+    x = torch.cat([self.cls.expand(B, -1, -1), self.norm(x)], dim=1)  # 前面接上 [CLS]
+    pad = torch.arange(T + 1, device=pos.device)[None] > length[:, None]  # 補齊遮罩：位置 0 是 [CLS]，超過局長的位置不參與注意力
+    h = self.enc(x, src_key_padding_mask=pad)[:, 0]  # Transformer 編碼後取 [CLS]
+    return torch.nn.functional.normalize(self.head(h).float(), dim=-1)  # 主體方的單位向量
+
+
 def wrap(net, cfg):  # 為網路加上視窗編碼器（也是各變體的分派入口）
     """Adds the window encoder to a built m88_seqid.SeqID (in place) and returns it. cfg: {"size": odd, "ch": channels}."""
     if cfg.get("exact"):  # METHOD_NOTES 2.180：精確盤面（移除被提的子）在 pid_winx.py
@@ -94,15 +107,7 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（也是各變體的分派
             return res.reshape(B, T, -1)  # 還原成每局逐手的輸出形狀 [B, T, D]
 
     class SeqIDW(base):  # 帶視窗輸入的序列網路
-        def forward(self, gl, pos, mov, length, subj):  # 與 SeqID.forward 相同，只多了視窗一項
-            B, T = pos.shape  # 批次大小與手數
-            x = (self.gl((gl.float() - self.mu) / self.sd) + self.pos(pos) + self.side((mov == subj[:, None]).long()) + self.col(mov)  # 主幹向量、落點、是否主體方、顏色的嵌入相加
-                + self.tpos(torch.arange(T, device=pos.device))[None] + self.dprev(self.disp(pos, 1)) + self.down(self.disp(pos, 2)))  # 再加手序位置與兩種位移（對上一手、對自己上一手）的嵌入
-            x = x + self.win(pos, mov).to(x.dtype)  # 加上視窗向量
-            x = torch.cat([self.cls.expand(B, -1, -1), self.norm(x)], dim=1)  # 前面接上 [CLS]
-            pad = torch.arange(T + 1, device=pos.device)[None] > length[:, None]  # 補齊遮罩：位置 0 是 [CLS]，超過局長的位置不參與注意力
-            h = self.enc(x, src_key_padding_mask=pad)[:, 0]  # Transformer 編碼後取 [CLS]
-            return torch.nn.functional.normalize(self.head(h).float(), dim=-1)  # 主體方的單位向量
+        forward = seq_forward  # 與 SeqID.forward 相同，只多了視窗一項：本體在 pid_win.seq_forward（三個視窗模組共用）
 
     net.win = Win().to(net.gl.weight.device)  # 編碼器放到網路所在的裝置
     net.__class__ = SeqIDW  # 就地換掉類別，forward 多了視窗

@@ -33,7 +33,7 @@ main() {  # 主體包成函式，bash 會先讀完整個函式再執行
   [ "$free" -ge 5000 ] || { echo "/work has only $free MB free: not started (the rank session's training needs 4 GB)"; return 1; }  # 替棋力那邊的訓練保留空間
   IFS=, read -r -a cards <<< "${CUDA_VISIBLE_DEVICES:?}"  # 本工作的 GPU 清單
   [ "${#cards[@]}" -eq 8 ] || { echo "expected eight GPUs"; return 1; }  # 需要整個節點的 8 張卡
-  python -I -m py_compile $R2/scripts/pid_win.py $R2/scripts/pid_win2.py $R2/scripts/pid_seq_train_w2.py || { echo "a script does not compile"; return 1; }  # 先確認訓練程式與視窗模組可以編譯
+  python -I -m py_compile $R2/scripts/pid_win.py $R2/scripts/pid_win2.py $R2/scripts/pid_seq_train_w.py $R2/scripts/pid_seq_train_w2.py || { echo "a script does not compile"; return 1; }  # 先確認訓練程式與視窗模組可以編譯
   # shellcheck disable=SC2086 # $members 刻意不加引號，拆成多個成員編號
   set -- $members  # 把成員清單放進位置參數
   n=$#  # 成員數
