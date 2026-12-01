@@ -34,18 +34,18 @@ class Fusion:  # 各成分的線性融合
     def fit(self, components, truth):  # 以真實答案擬合權重
         Z = torch.tensor(np.stack([standardise(S) for S in components]), dtype=torch.float64)  # [J, Q, C]：成分 x 題目 x 候選人
         y = torch.tensor(np.asarray(truth, dtype=np.int64))  # 每題正解的候選人索引
-        w = torch.ones(Z.shape[0], dtype=torch.float64, requires_grad=True)  # 權重初值皆為 1
-        opt = torch.optim.LBFGS([w], lr=1.0, max_iter=self.max_iter, line_search_fn="strong_wolfe", tolerance_grad=1e-9, tolerance_change=1e-12)  # L-BFGS 最佳化器
+        weights = torch.ones(Z.shape[0], dtype=torch.float64, requires_grad=True)  # 權重初值皆為 1
+        opt = torch.optim.LBFGS([weights], lr=1.0, max_iter=self.max_iter, line_search_fn="strong_wolfe", tolerance_grad=1e-9, tolerance_change=1e-12)  # L-BFGS 最佳化器
 
         def closure():  # L-BFGS 每次需要重新計算損失
             opt.zero_grad()  # 清除梯度
-            logits = torch.einsum("j,jqc->qc", w, Z)  # 各成分加權相加
-            loss = torch.nn.functional.cross_entropy(logits, y) + self.l2 * (w ** 2).sum()  # 多項式負對數概似加上 L2
+            logits = torch.einsum("j,jqc->qc", weights, Z)  # 各成分加權相加
+            loss = torch.nn.functional.cross_entropy(logits, y) + self.l2 * (weights ** 2).sum()  # 多項式負對數概似加上 L2
             loss.backward()  # 反向傳遞
             return loss  # 回傳損失
 
         opt.step(closure)  # 執行最佳化
-        self.w = w.detach().numpy().copy()  # 存下權重
+        self.w = weights.detach().numpy().copy()  # 存下權重
         return self  # 回傳自身以便串接
 
     def scores(self, components):  # 計算融合分數

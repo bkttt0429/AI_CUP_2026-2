@@ -58,42 +58,42 @@ def original_question_tasks(tests_dir):  # --original-questions：原題池的�
 
 
 def main(argv=None):  # 命令列進入點
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
-    ap.add_argument("--tests-dir", required=True)  # 官方 CSV 的資料夾
-    ap.add_argument("--out", required=True)  # 輸出資料夾
-    ap.add_argument("--workers", type=int, default=10)  # 重播棋局的行程數
-    ap.add_argument("--shard", type=int, default=0)  # 分片編號（shards.sh 給）
-    ap.add_argument("--nshards", type=int, default=1)  # 分片總數
-    ap.add_argument("--part-size", type=int, default=200)  # 每個分段檔的局數
-    ap.add_argument("--batch", type=int, default=512)  # 主幹推論的批次大小
-    ap.add_argument("--original", type=int, default=0, help="instead of the added pools: this many candidate games per candidate of the ORIGINAL pools (METHOD_NOTES 2.54)")  # 改抽原題池候選人的棋局：每人依檔案順序取這麼多局可用的局（0 = 不用）
-    ap.add_argument("--original-questions", action="store_true", help="instead of the added pools: the QUESTION games of the ORIGINAL pools (METHOD_NOTES 2.240)")  # 改抽原題池的題目棋局
-    a = ap.parse_args(argv)  # 解析參數
-    t0 = time.time()  # 計時起點
-    out = Path(a.out)  # 輸出資料夾
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
+    parser.add_argument("--tests-dir", required=True)  # 官方 CSV 的資料夾
+    parser.add_argument("--out", required=True)  # 輸出資料夾
+    parser.add_argument("--workers", type=int, default=10)  # 重播棋局的行程數
+    parser.add_argument("--shard", type=int, default=0)  # 分片編號（shards.sh 給）
+    parser.add_argument("--nshards", type=int, default=1)  # 分片總數
+    parser.add_argument("--part-size", type=int, default=200)  # 每個分段檔的局數
+    parser.add_argument("--batch", type=int, default=512)  # 主幹推論的批次大小
+    parser.add_argument("--original", type=int, default=0, help="instead of the added pools: this many candidate games per candidate of the ORIGINAL pools (METHOD_NOTES 2.54)")  # 改抽原題池候選人的棋局：每人依檔案順序取這麼多局可用的局（0 = 不用）
+    parser.add_argument("--original-questions", action="store_true", help="instead of the added pools: the QUESTION games of the ORIGINAL pools (METHOD_NOTES 2.240)")  # 改抽原題池的題目棋局
+    args = parser.parse_args(argv)  # 解析參數
+    start_time = time.time()  # 計時起點
+    out = Path(args.out)  # 輸出資料夾
     out.mkdir(parents=True, exist_ok=True)  # 不存在就建立
-    assert not (a.original and a.original_questions)  # 兩種原題池模式不能同時用
-    tasks = original_question_tasks(a.tests_dir) if a.original_questions else original_tasks(a.tests_dir, a.original) if a.original else official2_tasks(a.tests_dir)  # 依模式取得要抽的棋局
-    mine = sorted(tasks)[a.shard::a.nshards]  # 本分片負責的局
-    parts = [mine[i:i + a.part_size] for i in range(0, len(mine), a.part_size)]  # 切成固定局數的分段
-    todo = [(k, p) for k, p in enumerate(parts) if not (out / f"ply_s{a.shard:03d}_p{k:04d}.npz").exists()]  # 已寫出的分段檔略過（續跑）
-    print(f"shard {a.shard}/{a.nshards}: {len(mine)} of {len(tasks)} games, {len(todo)} parts to do", flush=True)  # 回報工作量
+    assert not (args.original and args.original_questions)  # 兩種原題池模式不能同時用
+    tasks = original_question_tasks(args.tests_dir) if args.original_questions else original_tasks(args.tests_dir, args.original) if args.original else official2_tasks(args.tests_dir)  # 依模式取得要抽的棋局
+    mine = sorted(tasks)[args.shard::args.nshards]  # 本分片負責的局
+    parts = [mine[i:i + args.part_size] for i in range(0, len(mine), args.part_size)]  # 切成固定局數的分段
+    todo = [(k, p) for k, p in enumerate(parts) if not (out / f"ply_s{args.shard:03d}_p{k:04d}.npz").exists()]  # 已寫出的分段檔略過（續跑）
+    print(f"shard {args.shard}/{args.nshards}: {len(mine)} of {len(tasks)} games, {len(todo)} parts to do", flush=True)  # 回報工作量
     if not todo:  # 全部做完了
         return 0  # 直接結束
     config = torch.load(te.CKPT, map_location="cpu", weights_only=True)["config"]  # 讀網路設定給特徵抽取用
-    pool = mp.get_context("fork").Pool(a.workers, initializer=te.init_worker, initargs=(config,))  # 重播用的行程池，各自建立 Features
+    pool = mp.get_context("fork").Pool(args.workers, initializer=te.init_worker, initargs=(config,))  # 重播用的行程池，各自建立 Features
     try:  # 確保最後結束行程池
         model, _ = load_humansl(str(te.CKPT), "cuda")  # 載入人類棋力網路（Human SL）
         model.eval()  # 推論模式
         rows = neutral_rows()  # 中性詮釋資料列（黑、白各一列）
         proj_g = proj_l = None  # 隨機投影矩陣，處理第一個分段時建立
-        for k, part in todo:  # 逐個分段處理
+        for part_index, part in todo:  # 逐個分段處理
             done = list(pool.imap(te.replay, [(q, *tasks[q]) for q in part], chunksize=1))  # 平行重播雙方的每一手，保持原順序
-            n = len(done)  # 這個分段的局數
-            GL = np.zeros((n, T_MAX, 128), np.float16)  # 每手的主幹向量，補齊處為零
-            POS = np.full((n, T_MAX), 362, np.int16)  # 落點，預設 362 = 補齊
-            MOV = np.zeros((n, T_MAX), np.int8)  # 每手的行棋方：0 黑、1 白
-            LEN = np.zeros(n, np.int16)  # 每局實際取用的手數
+            n_games = len(done)  # 這個分段的局數
+            trunk_vectors = np.zeros((n_games, T_MAX, 128), np.float16)  # 每手的主幹向量，補齊處為零
+            POS = np.full((n_games, T_MAX), 362, np.int16)  # 落點，預設 362 = 補齊
+            MOV = np.zeros((n_games, T_MAX), np.int8)  # 每手的行棋方：0 黑、1 白
+            LEN = np.zeros(n_games, np.int16)  # 每局實際取用的手數
             SUBJ = np.array([0 if tasks[d[0]][1] == "B" else 1 for d in done], np.int8)  # 要辨識的玩家所執的顏色
             lens = [min(len(d[3]), T_MAX) for d in done]  # 每局最多取 256 手
             bins = np.concatenate([d[1][:m] for d, m in zip(done, lens)])  # 串接各局前 m 手的盤面特徵
@@ -104,17 +104,17 @@ def main(argv=None):  # 命令列進入點
                 with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 只為取得主幹的通道數
                     trunk, _, _, _ = trunk_features(model, torch.as_tensor(bins[:1]).cuda(), torch.as_tensor(globs[:1]).cuda(), torch.as_tensor(mover[:1]).cuda().long(), rows)  # 用一個局面跑主幹
                 proj_g, proj_l = te.projections(trunk.shape[1], trunk.device)  # 固定種子的隨機投影（與 pid_trunk_extract.py 相同）
-            g, l = te.vectors(model, bins, globs, pos, mover, proj_g, proj_l, rows, a.batch)  # 每手投影後的全盤與落點向量
+            g, l = te.vectors(model, bins, globs, pos, mover, proj_g, proj_l, rows, args.batch)  # 每手投影後的全盤與落點向量
             start = 0  # 這局在逐手陣列中的起點
             for i, m in enumerate(lens):  # 逐局填入補齊後的陣列
-                GL[i, :m, :64], GL[i, :m, 64:] = g[start:start + m], l[start:start + m]  # 前 64 維全盤、後 64 維落點
+                trunk_vectors[i, :m, :64], trunk_vectors[i, :m, 64:] = g[start:start + m], l[start:start + m]  # 前 64 維全盤、後 64 維落點
                 POS[i, :m], MOV[i, :m], LEN[i] = pos[start:start + m], mover[start:start + m], m  # 落點、顏色與長度
                 start += m  # 下一局的起點
-            path = out / f"ply_s{a.shard:03d}_p{k:04d}.npz"  # 這個分段的輸出檔
+            path = out / f"ply_s{args.shard:03d}_p{part_index:04d}.npz"  # 這個分段的輸出檔
             tmp = path.with_name(path.name + ".tmp.npz")  # 先寫暫存檔
-            np.savez(tmp, key=np.array([d[0] for d in done]), GL=GL, POS=POS, MOV=MOV, LEN=LEN, SUBJ=SUBJ)  # 寫出這個分段檔
+            np.savez(tmp, key=np.array([d[0] for d in done]), GL=trunk_vectors, POS=POS, MOV=MOV, LEN=LEN, SUBJ=SUBJ)  # 寫出這個分段檔
             os.replace(tmp, path)  # 原子換名：分段檔只會完整出現，續跑不會讀到寫一半的檔
-            print(f"part {k + 1}/{len(parts)}: {n} games, {int(sum(lens))} plies ({time.time() - t0:.0f} s)", flush=True)  # 回報進度
+            print(f"part {part_index + 1}/{len(parts)}: {n_games} games, {int(sum(lens))} plies ({time.time() - start_time:.0f} s)", flush=True)  # 回報進度
     finally:  # 不論成功或失敗
         pool.terminate()  # 結束重播行程
     return 0  # 成功

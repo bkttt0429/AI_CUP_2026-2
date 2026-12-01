@@ -22,43 +22,43 @@ def main(argv=None):  # 命令列進入點
     ap.add_argument("--prefix", type=int, default=60)  # 與閘門相同的開局手數
     ap.add_argument("--aicup1", default=str(Path.home() / "BK_AICUP_2026-1"))  # AI_CUP_2026-1 儲存庫（訓練資料與分折檔）
     ap.add_argument("--out", required=True)  # 輸出的 JSON 檔
-    a = ap.parse_args(argv)  # 解析參數
+    args = ap.parse_args(argv)  # 解析參數
     ext = {}  # 開局雜湊 -> 共用這個開局的外部棋局
-    for spec in a.parts:  # 逐一處理外部資料夾
+    for spec in args.parts:  # 逐一處理外部資料夾
         name, d = spec.split("=", 1)  # 拆出名稱與路徑
-        for f in sorted(Path(d).glob("games_*.npz")):  # 這個資料夾的每個分段檔
-            with np.load(f) as z:  # 讀分段檔
-                mv, off, ln, year, br, wr, ha = z["moves"], z["off"], z["len"], z["year"], z["br"], z["wr"], z["ha"]  # 只取落子與描述用的欄位，不讀帳號鍵
+        for file_path in sorted(Path(d).glob("games_*.npz")):  # 這個資料夾的每個分段檔
+            with np.load(file_path) as z:  # 讀分段檔
+                moves, off, ln, year, black_rank, white_rank, handicap = z["moves"], z["off"], z["len"], z["year"], z["br"], z["wr"], z["ha"]  # 只取落子與描述用的欄位，不讀帳號鍵
             for i, (o, n) in enumerate(zip(off, ln)):  # 逐局
-                if n >= a.prefix:  # 夠長才能比對開局
-                    h = prefix_hash([(int(v) // 512, int(v) % 512) for v in mv[o:o + a.prefix]], a.prefix)  # 開局的對稱不變雜湊
-                    if h is not None:  # 開局內沒有虛手
-                        ext.setdefault(h, []).append((name, [(int(v) // 512, int(v) % 512) for v in mv[o:o + n]], int(year[i]), int(br[i]), int(wr[i]), int(ha[i])))  # 記下整局落子與描述欄位
+                if n >= args.prefix:  # 夠長才能比對開局
+                    opening_hash = prefix_hash([(int(v) // 512, int(v) % 512) for v in moves[o:o + args.prefix]], args.prefix)  # 開局的對稱不變雜湊
+                    if opening_hash is not None:  # 開局內沒有虛手
+                        ext.setdefault(opening_hash, []).append((name, [(int(v) // 512, int(v) % 512) for v in moves[o:o + n]], int(year[i]), int(black_rank[i]), int(white_rank[i]), int(handicap[i])))  # 記下整局落子與描述欄位
         print(f"{name}: {len(ext)} distinct prefixes so far", flush=True)  # 回報進度
-    folds = pd.read_csv(Path(a.aicup1) / "splits/player_folds.csv", dtype={"player_id": str}).set_index("player_id")["fold"]  # 競賽玩家所屬的折
+    folds = pd.read_csv(Path(args.aicup1) / "splits/player_folds.csv", dtype={"player_id": str}).set_index("player_id")["fold"]  # 競賽玩家所屬的折
     out = []  # 收集每一對的描述
-    for f in sorted((Path(a.aicup1) / "data/training").glob("train_*.csv")):  # 逐一讀各級別的訓練檔
-        c = pd.read_csv(f, usecols=["player_id", "sgf_content"], dtype=str)  # 只讀玩家編號與棋譜
+    for file_path in sorted((Path(args.aicup1) / "data/training").glob("train_*.csv")):  # 逐一讀各級別的訓練檔
+        c = pd.read_csv(file_path, usecols=["player_id", "sgf_content"], dtype=str)  # 只讀玩家編號與棋譜
         c = c[c.player_id.map(folds).fillna(-1) != 0]  # 排除第 0 折的玩家
         for s in c.sgf_content:  # 逐局
-            mv = moves_of(s.encode())  # 解析競賽棋局的落子
-            h = prefix_hash(mv, a.prefix)  # 開局雜湊
-            if h is None or h not in ext:  # 沒有命中
+            moves = moves_of(s.encode())  # 解析競賽棋局的落子
+            opening_hash = prefix_hash(moves, args.prefix)  # 開局雜湊
+            if opening_hash is None or opening_hash not in ext:  # 沒有命中
                 continue  # 下一局
-            for name, em, year, br, wr, ha in ext[h]:  # 命中的每一局外部棋局
+            for name, em, year, black_rank, white_rank, handicap in ext[opening_hash]:  # 命中的每一局外部棋局
                 best = 0  # 從開頭起最多相同的手數
                 for sym in SYMS:  # 逐一試八種對稱，找出使兩份棋譜對齊的那一個
                     t = [(c_, 361 if p == 361 else 19 * sym(p // 19, p % 19)[0] + sym(p // 19, p % 19)[1]) for c_, p in em]  # 外部棋局套用這個對稱
                     k = 0  # 相同手數的計數
-                    while k < min(len(t), len(mv)) and t[k] == mv[k]:  # 從頭比到第一個不同的手
+                    while k < min(len(t), len(moves)) and t[k] == moves[k]:  # 從頭比到第一個不同的手
                         k += 1  # 多一手相同
                     best = max(best, k)  # 取各對稱中最長者
-                out.append({"competition_file": f.name, "competition_moves": len(mv), "external_folder": name, "external_moves": len(em), "moves_equal_from_start": best,  # 這一對的描述：檔名、雙方手數、相同手數
-                            "whole_record_equal": bool(best == len(mv) == len(em)), "external_year": year, "external_ranks_black_white": [br, wr], "external_handicap": ha,  # 是否整局相同與外部棋譜的年份、段位、讓子
-                            "external_records_with_this_prefix": len(ext[h])})  # 共用這個開局的外部棋譜數
+                out.append({"competition_file": file_path.name, "competition_moves": len(moves), "external_folder": name, "external_moves": len(em), "moves_equal_from_start": best,  # 這一對的描述：檔名、雙方手數、相同手數
+                            "whole_record_equal": bool(best == len(moves) == len(em)), "external_year": year, "external_ranks_black_white": [black_rank, white_rank], "external_handicap": handicap,  # 是否整局相同與外部棋譜的年份、段位、讓子
+                            "external_records_with_this_prefix": len(ext[opening_hash])})  # 共用這個開局的外部棋譜數
                 print(out[-1], flush=True)  # 立即印出這一對
-    Path(a.out).write_text(json.dumps(out, indent=1) + "\n")  # 寫出 JSON
-    print(f"{len(out)} pair(s); wrote {a.out}")  # 總結
+    Path(args.out).write_text(json.dumps(out, indent=1) + "\n")  # 寫出 JSON
+    print(f"{len(out)} pair(s); wrote {args.out}")  # 總結
 
 
 if __name__ == "__main__":  # 直接執行時

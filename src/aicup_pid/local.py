@@ -66,8 +66,8 @@ class LocalModel:  # 局部棋形的候選人模型
         self.players = sorted(games_by_player)  # 候選人依 id 排序
         counts = [Counter(tok for g in games_by_player[p] for tok in self.tokenize(g)) for p in self.players]  # 每位候選人的符記計數
         bg = Counter()  # 全題池的背景計數
-        for c in counts:  # 累加每位候選人
-            bg.update(c)  # 加進背景
+        for player_counts in counts:  # 累加每位候選人
+            bg.update(player_counts)  # 加進背景
         self.vocab = {tok: i for i, tok in enumerate(sorted(bg))}  # 符記 -> 欄位索引
         self.vocabulary = len(self.vocab)  # 詞彙數
         V = self.vocabulary + 1  # 最後一欄代表所有沒見過的符記
@@ -77,11 +77,11 @@ class LocalModel:  # 局部棋形的候選人模型
             p_bg[self.vocab[tok]] += n  # 背景計數加到平滑項上
         p_bg /= n_bg + self.beta  # 正規化成機率
         table = np.empty((len(self.players), V))  # [C, V] 對數機率表
-        for i, c in enumerate(counts):  # 逐位候選人
+        for i, player_counts in enumerate(counts):  # 逐位候選人
             row = self.alpha * p_bg  # 向背景收縮的部分
-            for tok, n in c.items():  # 加上個人的計數
+            for tok, n in player_counts.items():  # 加上個人的計數
                 row[self.vocab[tok]] += n  # 個人計數加到收縮項上
-            table[i] = np.log(row / (sum(c.values()) + self.alpha))  # 正規化後取對數
+            table[i] = np.log(row / (sum(player_counts.values()) + self.alpha))  # 正規化後取對數
         self.logp = table  # 保存對數機率表
         return self  # 回傳自身以便串接
 

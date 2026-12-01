@@ -128,42 +128,42 @@ def score_components(comps, opening, style, question_keys, moves, feats, local=N
     (model given), 'hd' (model and the sgf strings given), 'ref' (the [Q, C] matrix of score_ref) and 'trunk' (the
     [Q, C] matrix of aicup_pid.trunkstyle.score_trunk) and 'emb' (aicup_pid.embed.score_embed); the last three are
     computed by the caller."""
-    S = score_questions(opening, style, question_keys, moves, feats)  # 先算兩個主線成分
+    comp_scores = score_questions(opening, style, question_keys, moves, feats)  # 先算兩個主線成分
     if "ref" in comps:  # 需要參考親和度
         if ref is None:  # 呼叫端沒有提供
             raise ValueError("the fusion names 'ref' but no reference-affinity matrix was given (score_ref)")  # 中止並說明
-        S["ref"] = ref  # 直接使用呼叫端算好的矩陣
+        comp_scores["ref"] = ref  # 直接使用呼叫端算好的矩陣
     if "trunk" in comps:  # 需要主幹風格
         if trunk is None:  # 呼叫端沒有提供
             raise ValueError("the fusion names 'trunk' but no trunk-style matrix was given (aicup_pid.trunkstyle.score_trunk)")  # 中止並說明
-        S["trunk"] = trunk  # 直接使用呼叫端算好的矩陣
+        comp_scores["trunk"] = trunk  # 直接使用呼叫端算好的矩陣
     if "emb" in comps:  # 需要每局嵌入
         if emb is None:  # 呼叫端沒有提供
             raise ValueError("the fusion names 'emb' but no embedding matrix was given (aicup_pid.embed.score_embed)")  # 中止並說明
-        S["emb"] = emb  # 直接使用呼叫端算好的矩陣
+        comp_scores["emb"] = emb  # 直接使用呼叫端算好的矩陣
     if "opening_raw" in comps:  # 需要原始座標開局
         if opening_raw is None:  # 沒有擬合模型
             raise ValueError("the fusion names 'opening_raw' but no raw opening model was fitted")  # 中止並說明
         if opening_raw.players != opening.players:  # 候選人順序必須一致
             raise ValueError("the raw opening model disagrees on the candidate order")  # 中止並說明
-        S["opening_raw"] = score_local(opening_raw, question_keys, moves)  # 計算分數矩陣
+        comp_scores["opening_raw"] = score_local(opening_raw, question_keys, moves)  # 計算分數矩陣
     if "orient" in comps:  # 需要棋盤方向
         if orient is None:  # 沒有擬合模型
             raise ValueError("the fusion names 'orient' but no orientation model was fitted")  # 中止並說明
         if orient.players != opening.players:  # 候選人順序必須一致
             raise ValueError("the orientation model disagrees on the candidate order")  # 中止並說明
-        S["orient"] = score_local(orient, question_keys, moves)  # 計算分數矩陣
+        comp_scores["orient"] = score_local(orient, question_keys, moves)  # 計算分數矩陣
     if "local" in comps:  # 需要局部棋形
         if local is None:  # 沒有擬合模型
             raise ValueError("the fusion names 'local' but no local model was fitted")  # 中止並說明
         if local.players != opening.players:  # 候選人順序必須一致
             raise ValueError("the local model disagrees on the candidate order")  # 中止並說明
-        S["local"] = score_local(local, question_keys, moves)  # 計算分數矩陣
+        comp_scores["local"] = score_local(local, question_keys, moves)  # 計算分數矩陣
     if "hd" in comps:  # 需要讓子習慣
         if hd is None or sgfs is None:  # 缺模型或棋譜字串
             raise ValueError("the fusion names 'hd' but no hd model (or no sgf strings) was given")  # 中止並說明
         if hd.players != opening.players:  # 候選人順序必須一致
             raise ValueError("the hd model disagrees on the candidate order")  # 中止並說明
-        S["hd"] = score_hd(hd, question_keys, sgfs)  # 計算分數矩陣
-    return {c: S[c] for c in comps}  # 只回傳融合文件指定的成分
+        comp_scores["hd"] = score_hd(hd, question_keys, sgfs)  # 計算分數矩陣
+    return {c: comp_scores[c] for c in comps}  # 只回傳融合文件指定的成分
 

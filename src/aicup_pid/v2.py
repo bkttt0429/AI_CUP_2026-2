@@ -51,56 +51,56 @@ def components(cands, questions, moves, sgfs, cfg, rows=None, emb=None, which=No
     PlayerEmbedding fitted on such rows: the component 'embfull' (METHOD_NOTES 2.75)."""
     which = set(which or (*SPLIT, *MERGED))  # 沒指定時算 SPLIT 與 MERGED 的成分（embfull 須明確指定）
     players = sorted(cands)  # 候選人依編號排序，即分數矩陣的欄順序
-    vm = {k: view(moves[k], c) for games in (*cands.values(), *questions) for k, c in games}  # 每局轉成目標玩家的視角
-    cand_m = {v: {p: [vm[k] for k, c in cands[p] if c == v] for p in players} for v in VIEWS}  # 候選人棋局依視角分組
-    q_m = [[(vm[k], c) for k, c in q] for q in questions]  # 題目棋局附上各自的視角
-    all_m = {p: [vm[k] for k, _ in cands[p]] for p in players}  # 候選人的全部棋局（合併視角的成分用）
+    viewed_moves = {k: view(moves[k], c) for games in (*cands.values(), *questions) for k, c in games}  # 每局轉成目標玩家的視角
+    cand_m = {v: {p: [viewed_moves[k] for k, c in cands[p] if c == v] for p in players} for v in VIEWS}  # 候選人棋局依視角分組
+    q_m = [[(viewed_moves[k], c) for k, c in q] for q in questions]  # 題目棋局附上各自的視角
+    all_m = {p: [viewed_moves[k] for k, _ in cands[p]] for p in players}  # 候選人的全部棋局（合併視角的成分用）
     a, b, depth = cfg.get("alpha", 2.0), cfg.get("beta", 5.0), cfg.get("depth", 12)  # 開局模型的平滑參數與深度
-    S = {}  # 收集各成分的分數矩陣
+    component_scores = {}  # 收集各成分的分數矩陣
     if "opening" in which:  # 開局模型（對稱正規化）
-        S["opening"] = _split(lambda: OpeningModel(depth=depth, alpha=a, beta=b, alpha_full=cfg.get("alpha_full", 1.0)), cand_m, q_m, players)  # 按視角分開擬合
+        component_scores["opening"] = _split(lambda: OpeningModel(depth=depth, alpha=a, beta=b, alpha_full=cfg.get("alpha_full", 1.0)), cand_m, q_m, players)  # 按視角分開擬合
     if "opening_raw" in which:  # 原始座標的開局模型
-        S["opening_raw"] = _split(lambda: OpeningModel(depth=depth, alpha=a, beta=b, alpha_full=cfg.get("alpha_full", 1.0), symmetry=False), cand_m, q_m, players)  # 不做對稱正規化，按視角分開
+        component_scores["opening_raw"] = _split(lambda: OpeningModel(depth=depth, alpha=a, beta=b, alpha_full=cfg.get("alpha_full", 1.0), symmetry=False), cand_m, q_m, players)  # 不做對稱正規化，按視角分開
     for n_raw in (1, 4):  # 方向成分兩版：視角中黑方（即玩家）前 1 或前 4 手的原始座標，外加對稱索引
         if f"orient{n_raw}" in which:  # 有要求這一版時
-            S[f"orient{n_raw}"] = _split(lambda: OrientModel(alpha=cfg.get("orient_alpha", 2.0), beta=cfg.get("orient_beta", 5.0), depth=cfg.get("orient_depth", 12), n_raw=n_raw),  # 按視角分開的方向模型
+            component_scores[f"orient{n_raw}"] = _split(lambda: OrientModel(alpha=cfg.get("orient_alpha", 2.0), beta=cfg.get("orient_beta", 5.0), depth=cfg.get("orient_depth", 12), n_raw=n_raw),  # 按視角分開的方向模型
                                          cand_m, q_m, players)  # 候選人棋局、題目棋局與候選人順序
     if "local_split" in which:  # 按視角分開的局部棋形
-        S["local_split"] = _split(lambda: LocalModel(alpha=cfg.get("local_alpha", 2.0), beta=cfg.get("local_beta", 5.0), start=cfg.get("local_start", 12)), cand_m, q_m, players)  # 每個視角各擬合一個
+        component_scores["local_split"] = _split(lambda: LocalModel(alpha=cfg.get("local_alpha", 2.0), beta=cfg.get("local_beta", 5.0), start=cfg.get("local_start", 12)), cand_m, q_m, players)  # 每個視角各擬合一個
     if "hd" in which:  # 讓子旗標成分
-        S["hd"] = _split(lambda: HDModel(alpha=cfg.get("hd_alpha", 2.0), beta=cfg.get("hd_beta", 5.0)), {v: {p: [sgfs[k] for k, c in cands[p] if c == v] for p in players} for v in VIEWS},  # 讀原始棋譜的 HD，依視角分組
+        component_scores["hd"] = _split(lambda: HDModel(alpha=cfg.get("hd_alpha", 2.0), beta=cfg.get("hd_beta", 5.0)), {v: {p: [sgfs[k] for k, c in cands[p] if c == v] for p in players} for v in VIEWS},  # 讀原始棋譜的 HD，依視角分組
                          [[(sgfs[k], c) for k, c in q] for q in questions], players)  # 題目棋譜附上各自的視角
     if "local" in which:  # 合併視角的局部棋形
-        m = LocalModel(alpha=cfg.get("local_alpha", 2.0), beta=cfg.get("local_beta", 5.0), start=cfg.get("local_start", 12)).fit(all_m)  # 用候選人的全部棋局擬合
-        S["local"] = np.stack([m.log_scores([vm[k] for k, _ in q]) for q in questions])  # 每題一列對數分數
+        model = LocalModel(alpha=cfg.get("local_alpha", 2.0), beta=cfg.get("local_beta", 5.0), start=cfg.get("local_start", 12)).fit(all_m)  # 用候選人的全部棋局擬合
+        component_scores["local"] = np.stack([model.log_scores([viewed_moves[k] for k, _ in q]) for q in questions])  # 每題一列對數分數
     if "orient4_merged" in which:  # 合併視角的方向成分（前 4 手）
-        m = OrientModel(alpha=cfg.get("orient_alpha", 2.0), beta=cfg.get("orient_beta", 5.0), depth=cfg.get("orient_depth", 12), n_raw=4).fit(all_m)  # 用候選人的全部棋局擬合
-        S["orient4_merged"] = np.stack([m.log_scores([vm[k] for k, _ in q]) for q in questions])  # 每題一列對數分數
+        model = OrientModel(alpha=cfg.get("orient_alpha", 2.0), beta=cfg.get("orient_beta", 5.0), depth=cfg.get("orient_depth", 12), n_raw=4).fit(all_m)  # 用候選人的全部棋局擬合
+        component_scores["orient4_merged"] = np.stack([model.log_scores([viewed_moves[k] for k, _ in q]) for q in questions])  # 每題一列對數分數
     if "style" in which:  # 風格統計成分
-        feats = {k: game_features(g) for k, g in vm.items()}  # 每局在玩家視角下的風格特徵
-        m = StyleModel(shrink=cfg.get("shrink", 0.1)).fit({p: np.stack([feats[k] for k, _ in cands[p]]) for p in players})  # 每位候選人一個平均、共用收縮後的類內共變異數（LDA 式高斯模型）
-        if list(m.players) != players:  # 確認候選人順序一致
+        feats = {k: game_features(g) for k, g in viewed_moves.items()}  # 每局在玩家視角下的風格特徵
+        model = StyleModel(shrink=cfg.get("shrink", 0.1)).fit({p: np.stack([feats[k] for k, _ in cands[p]]) for p in players})  # 每位候選人一個平均、共用收縮後的類內共變異數（LDA 式高斯模型）
+        if list(model.players) != players:  # 確認候選人順序一致
             raise ValueError("style: candidate order differs")  # 順序不同就報錯
-        S["style"] = np.stack([m.log_scores(np.stack([feats[k] for k, _ in q])) for q in questions])  # 每題一列對數分數
+        component_scores["style"] = np.stack([model.log_scores(np.stack([feats[k] for k, _ in q])) for q in questions])  # 每題一列對數分數
     if "emb" in which and emb is not None:  # 學習式玩家嵌入成分（沒給 emb 時略過）
         mats = []  # 每個嵌入模型的分數矩陣
         for one in (emb if isinstance(emb, (list, tuple)) else [emb]):  # 多個種子：取它們逐列標準化矩陣的平均
-            C = np.stack([one.set_vector(np.stack([rows[k] for k, _ in cands[p]])) for p in players])  # 候選人的集合向量：各局嵌入相加後單位化
-            Q = np.stack([one.set_vector(np.stack([rows[k] for k, _ in q])) for q in questions])  # 題目的集合向量
-            mats.append(one.scale * (Q @ C.T))  # 餘弦乘上模型學到的尺度
+            cand_vectors = np.stack([one.set_vector(np.stack([rows[k] for k, _ in cands[p]])) for p in players])  # 候選人的集合向量：各局嵌入相加後單位化
+            question_vectors = np.stack([one.set_vector(np.stack([rows[k] for k, _ in q])) for q in questions])  # 題目的集合向量
+            mats.append(one.scale * (question_vectors @ cand_vectors.T))  # 餘弦乘上模型學到的尺度
         if len(mats) == 1:  # 只有一個模型
-            S["emb"] = mats[0]  # 直接使用，不做逐列標準化
+            component_scores["emb"] = mats[0]  # 直接使用，不做逐列標準化
         else:  # 多個種子的模型
             from aicup_pid.fusion import standardise  # 延遲匯入逐列標準化
-            S["emb"] = np.mean([standardise(m) for m in mats], axis=0)  # 逐列標準化後平均
+            component_scores["emb"] = np.mean([standardise(m) for m in mats], axis=0)  # 逐列標準化後平均
     if "embfull" in which and emb_full is not None:  # 未投影列的嵌入成分（METHOD_NOTES 2.75）
         from aicup_pid.fusion import standardise  # 延遲匯入逐列標準化
         mats = []  # 每個模型的分數矩陣
         for one in (emb_full if isinstance(emb_full, (list, tuple)) else [emb_full]):  # 多個種子：取它們逐列標準化矩陣的平均
-            C = np.stack([one.set_vector(np.stack([rows_full[k] for k, _ in cands[p]])) for p in players])  # 候選人的集合向量
-            Q = np.stack([one.set_vector(np.stack([rows_full[k] for k, _ in q])) for q in questions])  # 題目的集合向量
-            mats.append(standardise(one.scale * (Q @ C.T)))  # 逐列標準化後收集（與 emb 不同，單一模型也標準化）
-        S["embfull"] = np.mean(mats, axis=0)  # 各模型平均
+            cand_vectors = np.stack([one.set_vector(np.stack([rows_full[k] for k, _ in cands[p]])) for p in players])  # 候選人的集合向量
+            question_vectors = np.stack([one.set_vector(np.stack([rows_full[k] for k, _ in q])) for q in questions])  # 題目的集合向量
+            mats.append(standardise(one.scale * (question_vectors @ cand_vectors.T)))  # 逐列標準化後收集（與 emb 不同，單一模型也標準化）
+        component_scores["embfull"] = np.mean(mats, axis=0)  # 各模型平均
     if "seq" in which and seq is not None:  # 原型＝各局向量相加再正規化，與模型訓練時的做法相同
         unit = lambda X: X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-12)  # noqa: E731  逐列單位化的小函式
         mats = []  # 每個網路的分數矩陣
@@ -114,33 +114,33 @@ def components(cands, questions, moves, sgfs, cfg, rows=None, emb=None, which=No
             q_games = [k for q in questions for k, _ in q]  # 攤平的題目棋局
             q_of = np.repeat(np.arange(len(questions)), [len(q) for q in questions])  # 每個題目棋局屬於哪一題
             q_cnt = np.bincount(q_of, minlength=len(questions)).astype(np.float64)  # 每題的局數
-            kk = int(near.get("k", 3))  # 取最相似的幾盤
+            n_nearest = int(near.get("k", 3))  # 取最相似的幾盤
         for one in (seq if isinstance(seq, (list, tuple)) else [seq]):  # 多個網路：取它們逐列標準化矩陣的平均
-            C = unit(np.stack([np.sum([one[k] for k, _ in cands[p]], axis=0) for p in players]).astype(np.float64))  # 候選人原型：各局向量相加後單位化
-            Q = unit(np.stack([np.sum([one[k] for k, _ in q], axis=0) for q in questions]).astype(np.float64))  # 題目原型：同樣相加後單位化
-            mats.append(Q @ C.T)  # 原型之間的餘弦矩陣
+            cand_vectors = unit(np.stack([np.sum([one[k] for k, _ in cands[p]], axis=0) for p in players]).astype(np.float64))  # 候選人原型：各局向量相加後單位化
+            question_vectors = unit(np.stack([np.sum([one[k] for k, _ in q], axis=0) for q in questions]).astype(np.float64))  # 題目原型：同樣相加後單位化
+            mats.append(question_vectors @ cand_vectors.T)  # 原型之間的餘弦矩陣
             if near:  # 啟用逐局比對時才計算
                 G_ = np.stack([one[k] for k in c_games])  # 這個網路的全部參考局向量
                 mark = (G_[0].tobytes(), G_[-1].tobytes())  # 融合文件依權重單位重複列出同一網路：只算一次
                 if mark not in done:  # 這個網路還沒算過
                     X = unit(np.stack([one[k] for k in q_games]).astype(np.float64)) @ unit(G_.astype(np.float64)).T  # [題目棋局, 參考棋局] 的餘弦
                     if (c_len == c_len[0]).all():  # 每位候選人的參考局數都相同
-                        m_ = min(kk, int(c_len[0]))  # 實際取的盤數不超過參考局數
+                        m_ = min(n_nearest, int(c_len[0]))  # 實際取的盤數不超過參考局數
                         per = -np.partition(-X.reshape(len(q_games), len(players), int(c_len[0])), m_ - 1, axis=2)[:, :, :m_].mean(2)  # 向量化：每個題目棋局對每位候選人取最相似 m_ 盤的餘弦平均
                     else:  # 參考局數不一時
-                        per = np.stack([np.sort(X[:, s_:s_ + n_], axis=1)[:, -min(kk, int(n_)):].mean(1) for s_, n_ in zip(c_start, c_len)], axis=1)  # 逐位候選人取最相似幾盤的平均
+                        per = np.stack([np.sort(X[:, s_:s_ + n_], axis=1)[:, -min(n_nearest, int(n_)):].mean(1) for s_, n_ in zip(c_start, c_len)], axis=1)  # 逐位候選人取最相似幾盤的平均
                     Nq = np.zeros((len(questions), len(players)))  # 題目 × 候選人的累計矩陣
                     np.add.at(Nq, q_of, per)  # 每局結果累加到所屬題目
                     done[mark] = Nq / q_cnt[:, None]  # 除以題目局數得到平均，存入快取
                 nears.append(done[mark])  # 收集這個網路的逐局比對矩陣
         if len(mats) == 1:  # 只有一個網路（這個分支不加 seq_near 的逐局比對項）
-            S["seq"] = mats[0]  # 直接使用其餘弦矩陣
+            component_scores["seq"] = mats[0]  # 直接使用其餘弦矩陣
         else:  # 多個網路
             from aicup_pid.fusion import standardise  # 延遲匯入逐列標準化
-            S["seq"] = np.mean([standardise(m) for m in mats], axis=0)  # 逐列標準化後平均
+            component_scores["seq"] = np.mean([standardise(m) for m in mats], axis=0)  # 逐列標準化後平均
             if near:  # 有逐局比對時
-                S["seq"] = S["seq"] + float(near.get("weight", 0.5)) * np.mean([standardise(m) for m in nears], axis=0)  # 依 weight 加上逐局比對矩陣標準化後的平均
-    return S  # 回傳 {成分: [Q, C]}
+                component_scores["seq"] = component_scores["seq"] + float(near.get("weight", 0.5)) * np.mean([standardise(m) for m in nears], axis=0)  # 依 weight 加上逐局比對矩陣標準化後的平均
+    return component_scores  # 回傳 {成分: [Q, C]}
 
 
 def official_pool(cand_path, q_path):  # 讀入一個官方新增池

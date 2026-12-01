@@ -12,19 +12,19 @@ from scipy.optimize import linear_sum_assignment  # 匈牙利演算法（線性�
 from aicup_pid.fusion import topk  # 逐題取前 k 名
 
 
-def assign_topk(S, k=5, capacity=1):  # 硬性一對一配對決定 Top-1
+def assign_topk(scores, k=5, capacity=1):  # 硬性一對一配對決定 Top-1
     """[Q, min(k, C)] candidate indices: Top-1 from the one-to-one assignment, then the row's remaining order.
     capacity > 1: every candidate may take up to `capacity` questions (the columns are tiled), for pools with several
     questions per candidate."""
-    S = np.asarray(S, dtype=float)  # 輸入可為清單，統一成浮點陣列
-    base = topk(S, k)  # 逐題的前 k 名，作為其餘名次的順序
-    Q, C = S.shape  # 題數與候選人數
+    scores = np.asarray(scores, dtype=float)  # 輸入可為清單，統一成浮點陣列
+    base = topk(scores, k)  # 逐題的前 k 名，作為其餘名次的順序
+    Q, C = scores.shape  # 題數與候選人數
     if Q == 0 or C == 0:  # 空矩陣無從配對
         return base  # 直接回傳逐題結果
     capacity = int(capacity)  # 每位候選人可接的題數
     if capacity < 1:  # 容量不合法
         raise ValueError("capacity must be >= 1")  # 拒絕執行
-    rows, cols = linear_sum_assignment(np.tile(S, (1, capacity)) if capacity > 1 else S, maximize=True)  # 求融合分數總和最大的配對
+    rows, cols = linear_sum_assignment(np.tile(scores, (1, capacity)) if capacity > 1 else scores, maximize=True)  # 求融合分數總和最大的配對
     cols = cols % C  # 平鋪後的欄換回候選人索引
     out = base.copy()  # 從逐題結果開始修改
     width = base.shape[1]  # 每列輸出的名次數
@@ -61,17 +61,17 @@ def assign_blocks(S, blocks, apply, k=5):  # 分區塊的一對一配對
     return out  # 回傳 [Q, k] 索引
 
 
-def assign_soft(S, lam, k=5, copies=3):  # 軟性配對：共用候選人要付懲罰
+def assign_soft(scores, lam, k=5, copies=3):  # 軟性配對：共用候選人要付懲罰
     """Top-k with a penalty for sharing a candidate: the j-th question a candidate takes costs (j - 1) * lam of fused score
     (assignment over `copies` penalised copies of every column). lam = 0 is the per-question Top-1 while collisions stay within
     `copies`; a large lam is assign_topk. For pools where most players have one question but some have several (the v2 added
     pools): a collision survives only when both questions prefer the candidate by more than lam over their next choice."""
-    S = np.asarray(S, dtype=float)  # 輸入可為清單，統一成浮點陣列
-    base = topk(S, k)  # 逐題的前 k 名
-    Q, C = S.shape  # 題數與候選人數
+    scores = np.asarray(scores, dtype=float)  # 輸入可為清單，統一成浮點陣列
+    base = topk(scores, k)  # 逐題的前 k 名
+    Q, C = scores.shape  # 題數與候選人數
     if Q == 0 or C == 0:  # 空矩陣無從配對
         return base  # 直接回傳逐題結果
-    big = np.concatenate([S - j * float(lam) for j in range(int(copies))], axis=1)  # 副本 j（從 0 起）整欄扣 j×lam：同一位候選人接第 j+1 題時要付的代價
+    big = np.concatenate([scores - j * float(lam) for j in range(int(copies))], axis=1)  # 副本 j（從 0 起）整欄扣 j×lam：同一位候選人接第 j+1 題時要付的代價
     rows, cols = linear_sum_assignment(big, maximize=True)  # 在擴充後的矩陣上求最大配對
     cols = cols % C  # 副本的欄換回候選人索引
     out = base.copy()  # 從逐題結果開始修改
@@ -94,18 +94,18 @@ def sinkhorn_prices(S, tau, iters=300):  # 每位候選人被爭搶的程度（�
     return np.log(np.maximum(v, 1e-300))  # 回傳對數價格（<= 0）
 
 
-def assign_sinkhorn(S, tau, k=5, lam=None):  # 依價格調整後的前 k 名；最終流程以 λ 2、τ 0.5 用於多局題
+def assign_sinkhorn(scores, tau, k=5, lam=None):  # 依價格調整後的前 k 名；最終流程以 λ 2、τ 0.5 用於多局題
     """Top-k of the scores minus tau x the Sinkhorn price of each candidate: unlike assign_soft / assign_topk it changes the
-    whole order, not only the Top-1. With lam, the Top-1 is the one of assign_soft(S, lam) and the rest follows the priced
+    whole order, not only the Top-1. With lam, the Top-1 is the one of assign_soft(scores, lam) and the rest follows the priced
     order (a collision between two confident questions survives, as in assign_soft)."""
-    S = np.asarray(S, dtype=float)  # 輸入可為清單，統一成浮點陣列
-    Q, C = S.shape  # 題數與候選人數
+    scores = np.asarray(scores, dtype=float)  # 輸入可為清單，統一成浮點陣列
+    Q, C = scores.shape  # 題數與候選人數
     if Q == 0 or C == 0:  # 空矩陣無從配對
-        return topk(S, k)  # 直接回傳逐題結果
-    order = topk(S + float(tau) * sinkhorn_prices(S, tau)[None, :], min(C, k + 3))  # 分數加上 tau 倍的對數價格（<= 0）後排序，取前 k+3 名（不超過候選人數）
+        return topk(scores, k)  # 直接回傳逐題結果
+    order = topk(scores + float(tau) * sinkhorn_prices(scores, tau)[None, :], min(C, k + 3))  # 分數加上 tau 倍的對數價格（<= 0）後排序，取前 k+3 名（不超過候選人數）
     out = order[:, :min(k, C)].copy()  # 取前 k 名
     if lam is not None:  # 指定 lam 時 Top-1 改用軟性配對
-        first = assign_soft(S, lam, k)[:, 0]  # 軟性配對的 Top-1
+        first = assign_soft(scores, lam, k)[:, 0]  # 軟性配對的 Top-1
         for q, c in enumerate(first):  # 逐題替換第一名
             if out[q, 0] != c:  # 與價格排序的第一名不同
                 out[q] = np.array([c, *[x for x in order[q].tolist() if x != c]][:out.shape[1]])  # 軟性 Top-1 放第一，其餘照價格排序

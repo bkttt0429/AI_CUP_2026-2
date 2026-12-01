@@ -148,11 +148,11 @@ def validate_submission(path, question_ids, pool_players, expect_rows=None):  # 
     ({prefix: set of ids}): header, every id once in order, no priv_ before a pub_, five distinct predictions all from the
     question's own pool, and the expected row count. Returns the list of problems ([] when valid)."""
     problems = []  # 收集問題
-    df = pd.read_csv(path, dtype=str, keep_default_na=False)  # 以字串讀入
-    if list(df.columns) != COLUMNS:  # 標頭不符
-        problems.append(f"header {list(df.columns)} != {COLUMNS}")  # 記錄問題
+    table = pd.read_csv(path, dtype=str, keep_default_na=False)  # 以字串讀入
+    if list(table.columns) != COLUMNS:  # 標頭不符
+        problems.append(f"header {list(table.columns)} != {COLUMNS}")  # 記錄問題
         return problems  # 標頭錯誤就不再往下檢查
-    ids = df["question_id"].tolist()  # 提交檔的題目 id
+    ids = table["question_id"].tolist()  # 提交檔的題目 id
     if ids != list(question_ids):  # 與輸入的 id 或順序不同
         counts = Counter(ids)  # 計數每個 id
         dup = [q for q, c in counts.items() if c > 1]  # 重複的 id
@@ -166,19 +166,19 @@ def validate_submission(path, question_ids, pool_players, expect_rows=None):  # 
         elif q.startswith("pub_") and seen_priv:  # private 之後又出現 public
             problems.append(f"{q}: a public question after a private one")  # 記錄問題
             break  # 回報一次即可
-    for r in df.itertuples(index=False):  # 逐列檢查預測
-        top = [getattr(r, f"top_{i}") for i in range(1, TOP_K + 1)]  # 該列的五個預測
-        prefix = next((p for p in PREFIXES if r.question_id.startswith(p)), None)  # 題目所屬的題池
+    for row in table.itertuples(index=False):  # 逐列檢查預測
+        top = [getattr(row, f"top_{i}") for i in range(1, TOP_K + 1)]  # 該列的五個預測
+        prefix = next((p for p in PREFIXES if row.question_id.startswith(p)), None)  # 題目所屬的題池
         if len(set(top)) != TOP_K or any(not t for t in top):  # 必須是五個不同的非空 id
-            problems.append(f"{r.question_id}: the five predictions are not distinct non-empty ids")  # 記錄問題
+            problems.append(f"{row.question_id}: the five predictions are not distinct non-empty ids")  # 記錄問題
         if prefix is None:  # 沒有已知的前綴
-            problems.append(f"{r.question_id}: no pub_/priv_ prefix")  # 記錄問題
+            problems.append(f"{row.question_id}: no pub_/priv_ prefix")  # 記錄問題
         elif prefix in pool_players:  # 有該題池的玩家清單時
             outside = [t for t in top if t not in pool_players[prefix]]  # 不在該題池的預測
             if outside:  # 有越界的預測
-                problems.append(f"{r.question_id}: {len(outside)} predictions are not in the {prefix} pool (e.g. {outside[0]!r})")  # 記錄問題
-    if expect_rows is not None and len(df) != expect_rows:  # 列數不符預期
-        problems.append(f"{len(df)} rows, expected {expect_rows}")  # 記錄問題
+                problems.append(f"{row.question_id}: {len(outside)} predictions are not in the {prefix} pool (e.g. {outside[0]!r})")  # 記錄問題
+    if expect_rows is not None and len(table) != expect_rows:  # 列數不符預期
+        problems.append(f"{len(table)} rows, expected {expect_rows}")  # 記錄問題
     return problems  # 回傳問題清單
 
 
@@ -195,26 +195,26 @@ def make_pool_one_per_player(games, folds_df, folds, n_players=N_CANDIDATES, can
     chosen = elig.iloc[np.sort(rng.permutation(len(elig))[:n_players])]  # 隨機挑出玩家，保持原本的排序
     ranked = chosen.sort_values(["n_black", "player_id"], ascending=[False, True], kind="stable")  # 黑棋局數多的玩家優先分配大題
     assigned = {}  # 玩家 -> 題目局數
-    for m in sorted(sizes, reverse=True):  # 局數由大到小分配
+    for question_size in sorted(sizes, reverse=True):  # 局數由大到小分配
         slots = int(per_size)  # 這種局數的名額
-        for p in ranked.itertuples():  # 依黑棋局數由多到少
+        for player in ranked.itertuples():  # 依黑棋局數由多到少
             if slots == 0:  # 名額用完
                 break  # 換下一種局數
-            if p.player_id in assigned or p.n_black < cand_games + m:  # 已分配，或棋局不夠
+            if player.player_id in assigned or player.n_black < cand_games + question_size:  # 已分配，或棋局不夠
                 continue  # 略過
-            assigned[p.player_id] = m  # 分配這種局數
+            assigned[player.player_id] = question_size  # 分配這種局數
             slots -= 1  # 名額減一
-    for p in ranked.itertuples():  # 處理沒分到的玩家
-        if p.player_id not in assigned:  # 尚未分配
-            assigned[p.player_id] = max(m for m in sizes if p.n_black >= cand_games + m)  # 取負擔得起的最大局數
+    for player in ranked.itertuples():  # 處理沒分到的玩家
+        if player.player_id not in assigned:  # 尚未分配
+            assigned[player.player_id] = max(m for m in sizes if player.n_black >= cand_games + m)  # 取負擔得起的最大局數
     by_player = games.groupby("player_id")["game_key"].apply(sorted).to_dict()  # 每位玩家排序後的棋局鍵
     cand_rows, q_rows = [], []  # 候選棋局列與題目列
-    for p in chosen.itertuples():  # 逐位入選玩家
-        keys = _player_keys(by_player[p.player_id], order, seed, p.player_id)  # 依切分順序排列棋局
-        cand_rows += [{"player_id": p.player_id, "rank": p.rank, "game_key": k} for k in keys[:cand_games]]  # 前 cand_games 局作為候選棋局
-        m = assigned[p.player_id]  # 這位玩家的題目局數
-        q_rows.append({"question_id": f"{pool_id}_q_{len(q_rows) + 1:04d}", "player_id": p.player_id, "rank": p.rank,  # 題目 id 與擁有者
-                       "n_games": m, "game_keys": keys[cand_games:cand_games + m]})  # 緊接在候選棋局之後的 m 局
+    for player in chosen.itertuples():  # 逐位入選玩家
+        keys = _player_keys(by_player[player.player_id], order, seed, player.player_id)  # 依切分順序排列棋局
+        cand_rows += [{"player_id": player.player_id, "rank": player.rank, "game_key": k} for k in keys[:cand_games]]  # 前 cand_games 局作為候選棋局
+        question_size = assigned[player.player_id]  # 這位玩家的題目局數
+        q_rows.append({"question_id": f"{pool_id}_q_{len(q_rows) + 1:04d}", "player_id": player.player_id, "rank": player.rank,  # 題目 id 與擁有者
+                       "n_games": question_size, "game_keys": keys[cand_games:cand_games + question_size]})  # 緊接在候選棋局之後的 question_size 局
     cands = pd.DataFrame(cand_rows, columns=["player_id", "rank", "game_key"])  # 候選棋局表
     qs = pd.DataFrame(q_rows, columns=["question_id", "player_id", "rank", "n_games", "game_keys"])  # 題目表
     info = {"folds": [int(f) for f in folds], "seed": int(seed), "eligible": int(len(elig)), "players": int(len(chosen)),  # 題池資訊：折、種子、合格與入選人數
