@@ -31,10 +31,12 @@ for g in {x.split("*")[0] for x in spec}:  # 逐一處理組成中的家族（�
     else:  # 既有家族
         groups[g] = [F(f"_{g}s{k}e") for k in range(24) if Path(F(f"_{g}s{k}e")[0]).exists()]  # 依 pub2 的真題池向量檔是否存在計算成員
     if len(groups[g]) < 7:  # 少於 7 個成員的家族不收
-        sys.exit(f"family {g}: only {len(groups[g])} members ({'linked checkpoints' if g in new else 'real-pool vectors'})")  # 中止並說明依據
+        sys.exit(  # 中止並說明依據
+            f"family {g}: only {len(groups[g])} members ({'linked checkpoints' if g in new else 'real-pool vectors'})")  # 訊息：家族成員數不足與成員的來源
 files = [x for g in spec for _ in range(int(g.split("*")[1]) if "*" in g else 1) for x in groups[g.split("*")[0]]]  # 依比重重複各家族成員的向量檔，組成 seq_official
 doc = {**ref, "seq_official": files, "arm": "ft50", "composition": spec,  # 以 v2ge 為底，換上新組成的向量檔清單
-       "seq_model": f"composition {'+'.join(spec)} ({len(files)} networks), each after 50 steps of the pool fine-tune; mean of the row-standardised matrices; weights of v2ge",  # 記錄組成、網路數與做法
+       "seq_model": f"composition {'+'.join(spec)} ({len(files)} networks), each after 50 steps of the pool fine-tune; "  # 記錄組成、網路數與做法
+       f"mean of the row-standardised matrices; weights of v2ge",  # 說明後半：列標準化矩陣取平均，權重沿用 v2ge
        "note": "pseudo-pool / old-pool reading only (scripts/pid_build_doc_names.py): the real-pool vector files of "  # 註明只供擬題池／舊題池讀數
                + (" ".join(sorted(new & set(groups))) or "-") + " may not exist"}  # 列出可能缺真題池向量的新家族
 (REPO_ROOT / f"results/pid_fusion_{name}.json").write_text(json.dumps(doc, indent=1) + "\n")  # 寫出融合文件

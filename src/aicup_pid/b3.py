@@ -38,8 +38,10 @@ def rank_inputs(cands, prefix, size=CHUNK):  # 把候選人的棋局轉成棋力
                 row[f"sgf_{t + 1}"] = sg[x]  # 棋譜
                 row[f"color_{t + 1}"] = col[x]  # 執色
             rows.append(row)  # 加入輸出列
-            map_rows.append({"question_id": qid, "player_id": pid, "chunk": j, "game_ids": "|".join(gid[x] for x in idx)})  # 記下題目對應的候選人與棋局
-    return pd.DataFrame(rows).reindex(columns=RANK_COLUMNS).fillna(""), pd.DataFrame(map_rows, columns=["question_id", "player_id", "chunk", "game_ids"])  # 補齊欄位後回傳兩個表
+            map_rows.append({"question_id": qid, "player_id": pid,  # 記下題目對應的候選人與棋局
+                    "chunk": j, "game_ids": "|".join(gid[x] for x in idx)})  # 分段編號與以 | 串接的棋局 id
+    return pd.DataFrame(rows).reindex(columns=RANK_COLUMNS).fillna(""), pd.DataFrame(map_rows,  # 補齊欄位後回傳兩個表
+        columns=["question_id", "player_id", "chunk", "game_ids"])  # 對照表的四個欄名
 
 
 def score_b3(zq_by_pass, row, chunks_by_player, players, question_ids):  # B3 成分的分數矩陣
@@ -60,9 +62,11 @@ def score_b3(zq_by_pass, row, chunks_by_player, players, question_ids):  # B3 �
         mu = np.nanmean(C, axis=0)  # 候選人向量的平均
         C = np.where(np.isnan(C), mu, C)  # 缺少的候選人以平均補上
         sd = C.std(axis=0) + 1e-6  # 候選人向量的標準差
-        Q = np.stack([M[row[q]] if q in row else mu for q in question_ids]) if question_ids else np.zeros((0, M.shape[1]))  # 題目向量（缺少的以平均補上）
+        Q = (np.stack([M[row[q]] if q in row else mu for q in question_ids])  # 題目向量（缺少的以平均補上）
+            if question_ids else np.zeros((0, M.shape[1])))  # 沒有題目時回傳 0 列的空矩陣
         Zc, Zq = (C - mu) / sd, (Q - mu) / sd  # 每一維以候選人的平均與標準差做 z 分數
         Zc /= np.linalg.norm(Zc, axis=1, keepdims=True) + 1e-12  # 候選人向量正規化
         Zq /= np.linalg.norm(Zq, axis=1, keepdims=True) + 1e-12  # 題目向量正規化
         sims.append(Zq @ Zc.T)  # 餘弦相似度
-    return np.mean(sims, axis=0), {"missing_questions": missing_q, "missing_candidates": missing_c, "passes": int(len(zq_by_pass))}  # 各次推論的矩陣取平均，並附上缺漏資訊
+    return np.mean(sims, axis=0), {"missing_questions": missing_q,  # 各次推論的矩陣取平均，並附上缺漏資訊
+        "missing_candidates": missing_c, "passes": int(len(zq_by_pass))}  # 缺漏的候選人與推論次數

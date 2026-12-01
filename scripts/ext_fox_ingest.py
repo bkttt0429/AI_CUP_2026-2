@@ -103,13 +103,15 @@ def ingest(args):  # 匯入階段：壓縮檔 -> 精簡分段檔
                 z.extractall(tmp)  # 解壓到 RAM 磁碟
             print(f"{name}: {len(names)} records unpacked to {tmp} ({time.time() - start_time:.0f} s)", flush=True)  # 回報解壓的棋譜數
             for i in range(0, len(names), args.chunk):  # 每 --chunk 份棋譜寫成一個分段檔
-                rec = {k: [] for k in ("key", "pb", "pw", "br", "wr", "year", "ha", "tm", "tc", "tt", "res", "len", "off")}  # 這個分段檔各欄位的清單
+                rec = {k: [] for k in ("key", "pb", "pw", "br", "wr", "year",  # 這個分段檔各欄位的清單
+                        "ha", "tm", "tc", "tt", "res", "len", "off")}  # 讓子、三個時間設定、結果、手數與起點欄位
                 mv_all, off = [], 0  # 全部落子的串接與目前的起點
                 for n in names[i:i + args.chunk]:  # 逐局處理
                     raw = (tmp / n).read_bytes()  # 以位元組讀入棋譜（只當資料）
                     head = dict(PROP.findall(re.split(rb";\s*[BW]\[", raw, maxsplit=1)[0]))  # 第一手之前的檔頭屬性
                     game_moves = moves_of(raw)  # 主線落子
-                    if head.get(b"SZ", b"19") != b"19" or len(game_moves) < args.min_moves or b"PB" not in head or b"PW" not in head:  # 不是 19 路、太短或缺帳號
+                    if (head.get(b"SZ", b"19") != b"19" or len(game_moves) < args.min_moves  # 不是 19 路、太短或缺帳號
+                            or b"PB" not in head or b"PW" not in head):  # 或棋譜標頭缺黑方、白方帳號
                         n_bad += 1  # 計入略過
                         continue  # 不保留這局
                     num = lambda k: int(head[k]) if head.get(k, b"").lstrip(b"-").isdigit() else -1  # noqa: E731  讀整數屬性，缺少或不是數字時為 -1
@@ -129,17 +131,24 @@ def ingest(args):  # 匯入階段：壓縮檔 -> 精簡分段檔
                     rec["off"].append(off)  # 這一局在落子陣列中的起點
                     mv_all.extend(c * 512 + p for c, p in game_moves)  # 落子編成 uint16 代碼
                     off += len(game_moves)  # 下一局的起點
-                np.savez(out / f"games_{part:04d}.npz", key=np.array(rec["key"]), pb=np.array(rec["pb"], np.uint64), pw=np.array(rec["pw"], np.uint64), br=np.array(rec["br"], np.int8),  # 寫出分段檔：棋局鍵、帳號鍵、黑方段位
-                         wr=np.array(rec["wr"], np.int8), year=np.array(rec["year"], np.int16), ha=np.array(rec["ha"], np.int8), tm=np.array(rec["tm"], np.int32), tc=np.array(rec["tc"], np.int16),  # 白方段位、年份、讓子與時間設定
-                         tt=np.array(rec["tt"], np.int16), res=np.array(rec["res"], np.int8), len=np.array(rec["len"], np.int32), off=np.array(rec["off"], np.int64), moves=np.array(mv_all, np.uint16))  # 結果、手數、起點與全部落子
+                np.savez(out / f"games_{part:04d}.npz", key=np.array(rec["key"]), pb=np.array(rec["pb"], np.uint64),  # 寫出分段檔：棋局鍵、帳號鍵、黑方段位
+                    pw=np.array(rec["pw"], np.uint64), br=np.array(rec["br"], np.int8),  # 白方帳號鍵與黑方段位
+                         wr=np.array(rec["wr"], np.int8), year=np.array(rec["year"], np.int16),  # 白方段位、年份、讓子與時間設定
+                         ha=np.array(rec["ha"], np.int8), tm=np.array(rec["tm"], np.int32),  # 讓子數與時間設定 TM
+                         tc=np.array(rec["tc"], np.int16),  # 時間設定 TC
+                         tt=np.array(rec["tt"], np.int16), res=np.array(rec["res"], np.int8),  # 結果、手數、起點與全部落子
+                         len=np.array(rec["len"], np.int32),  # 每局的手數
+                         off=np.array(rec["off"], np.int64), moves=np.array(mv_all, np.uint16))  # 各局落子的起點與全部落子，結束呼叫
                 part += 1  # 下一個分段檔編號
                 n_all += len(rec["key"])  # 累計保留局數
-                print(f"  part {part}: {n_all} games kept, {n_bad} left out ({time.time() - start_time:.0f} s)", flush=True)  # 回報進度
+                print(f"  part {part}: {n_all} games kept, {n_bad} left out ({time.time() - start_time:.0f} s)",  # 回報進度
+                    flush=True)  # 立即輸出，結束呼叫
         finally:  # 無論成功或失敗
             shutil.rmtree(tmp, ignore_errors=True)  # 刪除解壓出來的棋譜
         if src.name.startswith("_"):  # 這是暫時合併的分卷檔
             src.unlink()  # 刪除合併檔
-    print(f"ingest done: {n_all} games in {part} parts, {n_bad} left out (not 19x19, under {args.min_moves} moves, or no account) ({time.time() - start_time:.0f} s)")  # 匯入總結
+    print(f"ingest done: {n_all} games in {part} parts, {n_bad} left out (not 19x19, under {args.min_moves} moves, or "  # 匯入總結
+        f"no account) ({time.time() - start_time:.0f} s)")  # 訊息後半：缺帳號的排除原因與經過秒數
 
 
 def overlap(args):  # 重疊閘門：只計數的比對
@@ -153,13 +162,17 @@ def overlap(args):  # 重疊閘門：只計數的比對
             z = np.load(file_path)  # 讀分段檔
             mv, off, ln = z["moves"], z["off"], z["len"]  # 只用落子、起點與手數（不讀帳號鍵）
             for o, n in zip(off, ln):  # 逐局
-                h = prefix_hash([(int(v) // 512, int(v) % 512) for v in mv[o:o + args.prefix]], args.prefix) if n >= args.prefix else None  # 解碼前 --prefix 手並算雜湊
+                h = prefix_hash([(int(v) // 512, int(v) % 512) for v in mv[o:o + args.prefix]],  # 解碼前 --prefix 手並算雜湊
+                    args.prefix) if n >= args.prefix else None  # 手數不足 --prefix 的局記為 None
                 n_ext += 1  # 累計外部局數
                 if h is not None:  # 有可比對的開局
                     ext.add(h)  # 加入集合
-        print(f"external {d}: {n_ext} games so far, {len(ext)} distinct prefixes ({time.time() - start_time:.0f} s)", flush=True)  # 回報進度
-    folds = pd.read_csv(Path(args.aicup1) / "splits/player_folds.csv", dtype={"player_id": str}).set_index("player_id")["fold"]  # 競賽玩家所屬的折
-    res = {"prefix_moves": args.prefix, "external_games": n_ext, "external_distinct_prefixes": len(ext), "by_file": {}, "note": "counts only; fold 0 excluded; test sets not read; no account read for a match"}  # 結果：設定、外部統計與說明
+        print(f"external {d}: {n_ext} games so far, {len(ext)} distinct prefixes ({time.time() - start_time:.0f} s)",  # 回報進度
+            flush=True)  # 立即輸出，結束呼叫
+    folds = pd.read_csv(Path(args.aicup1) / "splits/player_folds.csv",  # 競賽玩家所屬的折
+        dtype={"player_id": str}).set_index("player_id")["fold"]  # 玩家編號當字串讀，以它為索引取 fold 欄
+    res = {"prefix_moves": args.prefix, "external_games": n_ext, "external_distinct_prefixes": len(ext),  # 結果：設定、外部統計與說明
+        "by_file": {}, "note": "counts only; fold 0 excluded; test sets not read; no account read for a match"}  # 各檔結果的容器與只記數量的說明文字
     tot = hit = 0  # 競賽局數與命中數
     for file_path in sorted((Path(args.aicup1) / "data/training").glob("train_*.csv")):  # 逐一讀各級別的訓練檔
         c = pd.read_csv(file_path, usecols=["player_id", "sgf_content"], dtype=str)  # 只讀玩家編號與棋譜
@@ -171,11 +184,13 @@ def overlap(args):  # 重疊閘門：只計數的比對
         res["by_file"][file_path.name] = {"games_with_prefix": len(hs), "matches": int(m)}  # 依檔案記錄計數
         tot += len(hs)  # 累計有足夠開局手數、可以比對的局數
         hit += m  # 累計與外部開局相同的局數
-        print(f"{file_path.name}: {len(hs)} games with {args.prefix} moves, {m} with an external game of the same first {args.prefix} moves ({time.time() - start_time:.0f} s)", flush=True)  # 回報這個檔的結果
+        print(f"{file_path.name}: {len(hs)} games with {args.prefix} moves, {m} with an external game of the same "  # 回報這個檔的結果
+            f"first {args.prefix} moves ({time.time() - start_time:.0f} s)", flush=True)  # 訊息後半：比對的開局手數與經過秒數
     res.update(competition_games=tot, matches=int(hit))  # 總計
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
     Path(args.out).write_text(json.dumps(res, indent=1) + "\n")  # 寫出 JSON
-    print(f"OVERLAP: {hit} of {tot} competition training games match one of {len(ext)} external prefixes -> {'STOP: shared games' if hit else 'no shared game in these parts'}; wrote {args.out}")  # 總結：有命中就要停下來檢視
+    print(f"OVERLAP: {hit} of {tot} competition training games match one of {len(ext)} external prefixes -> "  # 總結：有命中就要停下來檢視
+        f"{'STOP: shared games' if hit else 'no shared game in these parts'}; wrote {args.out}")  # 訊息後半：有無共用棋局的結論與輸出檔
 
 
 def _h(x):  # 行程池的工作函式：一局棋譜的開局雜湊
@@ -188,8 +203,10 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--archives")  # 匯入：壓縮檔所在的資料夾
     parser.add_argument("--parts", nargs="*", default=[])  # 閘門：匯入輸出的資料夾
     parser.add_argument("--out", required=True)  # 輸出資料夾或 JSON 檔
-    parser.add_argument("--salt-file", default=str(WORK_ROOT / "ext_fox/account_salt.bin"), help="local secret for the account keys; never in the repository")  # 帳號雜湊的鹽檔
-    parser.add_argument("--tmp", default="/dev/shm", help="where an archive is unpacked while it is read (removed afterwards)")  # 解壓位置（RAM 磁碟）
+    parser.add_argument("--salt-file", default=str(WORK_ROOT / "ext_fox/account_salt.bin"),  # 帳號雜湊的鹽檔
+        help="local secret for the account keys; never in the repository")  # 說明：帳號鍵用的本機密鑰，不放進儲存庫
+    parser.add_argument("--tmp", default="/dev/shm",  # 解壓位置（RAM 磁碟）
+        help="where an archive is unpacked while it is read (removed afterwards)")  # 說明：讀取壓縮檔時的解壓處，讀完即刪
     parser.add_argument("--chunk", type=int, default=50000)  # 每個分段檔最多放幾份棋譜
     parser.add_argument("--min-moves", type=int, default=30)  # 保留的最少手數
     parser.add_argument("--prefix", type=int, default=60)  # 閘門比對的開局手數

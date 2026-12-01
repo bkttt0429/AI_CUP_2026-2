@@ -61,7 +61,8 @@ def official2_tasks(tests_dir):  # v2 新增池的抽取任務（--official2）
     colour column is the player's side. Keys as official_tasks: c:<row in its file>:<game_id>, q:<question_id>:<i>."""
     out = {}  # 鍵 → (棋譜, 玩家顏色)
     for tag in ("public", "private"):  # 兩個新增池分開讀
-        cands = pd.read_csv(Path(tests_dir) / f"player_identification_candidates2_{tag}.csv", dtype=str, keep_default_na=False)  # 新增池候選檔（含 color 欄）
+        cands = pd.read_csv(Path(tests_dir) / f"player_identification_candidates2_{tag}.csv",  # 新增池候選檔（含 color 欄）
+            dtype=str, keep_default_na=False)  # 全部當字串讀，空字串不轉成缺值
         for i, r in enumerate(cands.itertuples()):  # 逐列處理候選棋局
             if check_game(r.sgf_content, r.color)[0]:  # 只收可用、且該玩家顏色至少有一手的棋局
                 out[f"c:{i}:{r.game_id}"] = (r.sgf_content, r.color)  # 以檔內列號為鍵
@@ -116,7 +117,8 @@ def replay_target(task):  # --fast 用的重播：只算目標方的輸入特徵
         game_state.play(pla, loc)  # 不論哪一方都要落子，局面才會正確
     if not pos:  # 目標方一手都沒有
         return idx, None, None, np.zeros(0, np.int16), np.zeros(0, np.int8), np.zeros(0, np.int64)  # 回傳空陣列
-    return idx, np.stack(bins), np.stack(globs), np.asarray(pos, np.int16), np.asarray(mover, np.int8), np.asarray(ply_numbers, np.int64)  # 疊成陣列回傳
+    return idx, np.stack(bins), np.stack(globs), np.asarray(pos,  # 疊成陣列回傳
+        np.int16), np.asarray(mover, np.int8), np.asarray(ply_numbers, np.int64)  # 落點的型別，以及行棋方與手數編號
 
 
 def full_vectors(model, bins, globs, pos, mover, rows, batch):  # --full：未投影的主幹向量
@@ -127,7 +129,8 @@ def full_vectors(model, bins, globs, pos, mover, rows, batch):  # --full：未�
     with torch.no_grad():  # 只做推論
         for batch_start in range(0, n_positions, batch):  # 分批送進 GPU
             batch_end = min(n_positions, batch_start + batch)  # 這一批的結尾
-            b, g = torch.as_tensor(bins[batch_start:batch_end]).cuda(), torch.as_tensor(globs[batch_start:batch_end]).cuda()  # 盤面與全域特徵搬到 GPU
+            b, g = (torch.as_tensor(bins[batch_start:batch_end]).cuda(),  # 盤面與全域特徵搬到 GPU
+                torch.as_tensor(globs[batch_start:batch_end]).cuda())  # 這一批的全域特徵
             c = torch.as_tensor(mover[batch_start:batch_end]).cuda().long()  # 行棋方，用來選詮釋資料列
             with torch.autocast("cuda", dtype=torch.bfloat16):  # 以 bf16 加速主幹
                 trunk, _, _, _ = trunk_features(model, b, g, c, rows)  # 主幹最終層 [B, C, 19, 19]
@@ -137,8 +140,10 @@ def full_vectors(model, bins, globs, pos, mover, rows, batch):  # --full：未�
             local = torch.zeros(batch_end - batch_start, trunk.shape[1], device=trunk.device)  # pass 的落點向量維持為零
             local[on] = trunk[on.nonzero()[:, 0], :, p[on] // 19, p[on] % 19]  # 取落點那一格的主幹向量
             if out_g is None:  # 第一批：依通道數配置輸出
-                out_g, out_l = np.empty((n_positions, trunk.shape[1]), np.float32), np.empty((n_positions, trunk.shape[1]), np.float32)  # 全盤與落點兩個輸出陣列
-            out_g[batch_start:batch_end], out_l[batch_start:batch_end] = trunk.mean(dim=(2, 3)).cpu().numpy(), local.cpu().numpy()  # 全盤平均池化與落點向量
+                out_g, out_l = np.empty((n_positions, trunk.shape[1]),  # 全盤與落點兩個輸出陣列
+                    np.float32), np.empty((n_positions, trunk.shape[1]), np.float32)  # out_g 的型別，以及同形狀的 out_l
+            out_g[batch_start:batch_end], out_l[batch_start:batch_end] = (trunk.mean(dim=(2, 3)).cpu().numpy(),  # 全盤平均池化與落點向量
+                local.cpu().numpy())  # 落點向量取回 CPU
     return out_g, out_l  # 兩個 [n_positions, C] 陣列
 
 
@@ -163,7 +168,8 @@ def policy_vectors(model, bins, globs, pos, mover, rows, batch):  # 探針 P：�
     with torch.no_grad():  # 只做推論
         for batch_start in range(0, n_positions, batch):  # 分批計算
             batch_end = min(n_positions, batch_start + batch)  # 這一批的結尾
-            board_planes, g = torch.as_tensor(bins[batch_start:batch_end]).cuda().float(), torch.as_tensor(globs[batch_start:batch_end]).cuda().float()  # 輸入特徵搬到 GPU
+            board_planes, g = (torch.as_tensor(bins[batch_start:batch_end]).cuda().float(),  # 輸入特徵搬到 GPU
+                torch.as_tensor(globs[batch_start:batch_end]).cuda().float())  # 這一批的全域特徵，轉成 float
             c = torch.as_tensor(mover[batch_start:batch_end]).cuda().long()  # 行棋方
             extra = _GraphExtraOutputs(["trunkfinal"])  # 要求回傳主幹最終層
             with torch.autocast("cuda", dtype=torch.bfloat16):  # bf16 前向傳遞
@@ -172,9 +178,12 @@ def policy_vectors(model, bins, globs, pos, mover, rows, batch):  # 探針 P：�
             trunk, logits = extra.returned["trunkfinal"].float(), logits.float()  # 轉回 float32
             if n_channels is None:  # 第一批：依通道數配置輸出
                 n_channels = trunk.shape[1]  # 主幹通道數
-                pooled_out, point_out, expected_out = np.empty((n_positions, n_channels), np.float32), np.empty((n_positions, n_channels), np.float32), np.empty((n_positions, n_channels), np.float32)  # g、x、e 三個輸出
-            legal_b = ((board_planes[:, 0] - board_planes[:, 1] - board_planes[:, 2] - board_planes[:, 6]) > 0.5).flatten(1)  # [B, 361] 在盤上、空點且不是劫點
-            legal = torch.cat([legal_b, torch.ones(batch_end - batch_start, 1, dtype=torch.bool, device=board_planes.device)], dim=1)  # 再加上一律合法的 pass
+                pooled_out, point_out, expected_out = (np.empty((n_positions, n_channels), np.float32),  # g、x、e 三個輸出
+                    np.empty((n_positions, n_channels), np.float32), np.empty((n_positions, n_channels), np.float32))  # point_out 與 expected_out，形狀相同
+            legal_b = ((board_planes[:, 0] - board_planes[:, 1] - board_planes[:, 2] - board_planes[:, 6])  # [B, 361] 在盤上、空點且不是劫點
+                > 0.5).flatten(1)  # 以 0.5 為門檻後攤平成 361 點
+            legal = torch.cat([legal_b, torch.ones(batch_end - batch_start, 1,  # 再加上一律合法的 pass
+                        dtype=torch.bool, device=board_planes.device)], dim=1)  # 布林型別、同一裝置，接成第 362 欄
             lp = torch.log_softmax(logits.masked_fill(~legal, float("-inf")), dim=1)  # 合法著手上的對數機率
             played_pos = torch.as_tensor(pos[batch_start:batch_end].astype(np.int64)).cuda()  # 實際落點
             not_pass = played_pos < te.PASS_POS  # 不是 pass 的手
@@ -192,9 +201,12 @@ def policy_vectors(model, bins, globs, pos, mover, rows, batch):  # 探針 P：�
             local[not_pass] = trunk[not_pass.nonzero()[:, 0], :, played_pos[not_pass] // 19, played_pos[not_pass] % 19]  # 實際落點的主幹向量
             e = e * not_pass[:, None].float()  # pass 的預期向量也設為零
             top = pb.argmax(1)  # 策略第一個盤上選點
-            dist = torch.maximum((played_pos // 19 - top // 19).abs(), (played_pos % 19 - top % 19).abs()).float() * not_pass.float()  # 與第一選點的 Chebyshev 距離
-            pooled_out[batch_start:batch_end], point_out[batch_start:batch_end], expected_out[batch_start:batch_end] = trunk.mean(dim=(2, 3)).cpu().numpy(), local.cpu().numpy(), e.cpu().numpy()  # 存 g、x、e
-            policy_stats[batch_start:batch_end] = torch.stack([-lpp, rank, ent, probs.max(1).values, dist], dim=1).cpu().numpy()  # 存 5 個統計量
+            dist = torch.maximum((played_pos // 19 - top // 19).abs(),  # 與第一選點的 Chebyshev 距離
+                (played_pos % 19 - top % 19).abs()).float() * not_pass.float()  # 另一軸的差；pass 時距離記為 0
+            pooled_out[batch_start:batch_end], point_out[batch_start:batch_end], expected_out[  # 存 g、x、e
+                batch_start:batch_end] = trunk.mean(dim=(2, 3)).cpu().numpy(), local.cpu().numpy(), e.cpu().numpy()  # 依序為全盤平均、落點向量與預期向量
+            policy_stats[batch_start:batch_end] = torch.stack([-lpp, rank, ent, probs.max(1).values, dist],  # 存 5 個統計量
+                dim=1).cpu().numpy()  # 疊成五欄後取回 CPU
     return pooled_out, point_out, expected_out, policy_stats, bad  # 四個陣列與不合法數
 
 
@@ -218,8 +230,10 @@ def main(argv=None):  # 命令列進入點
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 以模組說明第一行當描述
     src = parser.add_mutually_exclusive_group(required=True)  # 三種輸入來源擇一
     src.add_argument("--official", action="store_true")  # 原題池兩池
-    src.add_argument("--official2", action="store_true", help="the v2 release's added pools (candidates2 / test2), both colours")  # v2 新增池
-    parser.add_argument("--tests-dir", default=str(T), help="folder of the official CSVs for --official (a re-released set goes in its own folder)")  # 官方 CSV 的資料夾
+    src.add_argument("--official2", action="store_true",  # v2 新增池
+        help="the v2 release's added pools (candidates2 / test2), both colours")  # 說明：candidates2 / test2，黑白兩色都抽
+    parser.add_argument("--tests-dir", default=str(T),  # 官方 CSV 的資料夾
+        help="folder of the official CSVs for --official (a re-released set goes in its own folder)")  # 說明：重新發布的資料集放在自己的資料夾
     src.add_argument("--keys", help="training game keys (text file or CSV with game_key)")  # 訓練棋局的鍵清單
     parser.add_argument("--out", required=True)  # 輸出資料夾
     parser.add_argument("--tag", default="part")  # 輸出檔名前綴
@@ -231,10 +245,13 @@ def main(argv=None):  # 命令列進入點
     parser.add_argument("--part-size", type=int, default=200)  # 每個分段檔的局數
     parser.add_argument("--batch", type=int, default=512)  # 主幹推論的批次大小
     parser.add_argument("--max-games", type=int, default=0, help="smoke tests only")  # 只用於冒煙測試
-    parser.add_argument("--fast", action="store_true", help="replay with the input features of the target side only (replay_target): the same rows, about twice as fast")  # 只算目標方特徵的快速重播
+    parser.add_argument("--fast", action="store_true", help="replay with the input features of the target side only "  # 只算目標方特徵的快速重播
+        "(replay_target): the same rows, about twice as fast")  # 說明後半：得到的列相同，約快一倍
     parser.add_argument("--max-parts", type=int, default=0, help="stop after this many parts (a check run)")  # 檢查用：寫完幾個分段檔就停
-    parser.add_argument("--full", action="store_true", help="also store the per-game mean / std of the UNPROJECTED trunk vectors (array `full`, [G, 4 x 384]); the 256-dim rows are then computed from the same vectors")  # 另存未投影向量的統計
-    parser.add_argument("--sym-seed", type=int, default=None, help="rotate / mirror every game by aicup_pid.symmetry.game_sym(key, sgf, seed) before the replay (simulated re-release; HD >= 2 games stay as they are)")  # 模擬重發：每局依種子與鍵選一種旋轉／鏡像（HD ≥ 2 的局不轉）
+    parser.add_argument("--full", action="store_true", help="also store the per-game mean / std of the UNPROJECTED "  # 另存未投影向量的統計
+        "trunk vectors (array `full`, [G, 4 x 384]); the 256-dim rows are then computed from the same vectors")  # 說明後半：full 陣列的形狀，256 維列由同一批向量算出
+    parser.add_argument("--sym-seed", type=int, default=None, help="rotate / mirror every game by "  # 模擬重發：每局依種子與鍵選一種旋轉／鏡像（HD ≥ 2 的局不轉）
+        "aicup_pid.symmetry.game_sym(key, sgf, seed) before the replay (simulated re-release; HD >= 2 games stay as they are)")  # 說明後半：重播前先轉，HD >= 2 的局維持原樣
     args = parser.parse_args(argv)  # 解析參數
     start_time = time.time()  # 計時起點
     shard, nshards = args.node * args.nshards + args.shard, args.nodes * args.nshards  # 換算成全域分片編號與總數
@@ -250,7 +267,8 @@ def main(argv=None):  # 命令列進入點
     mine = keys[shard::nshards]  # 本分片負責的局
     parts = [mine[i:i + args.part_size] for i in range(0, len(mine), args.part_size)]  # 切成固定局數的分段
     todo = [(k, p) for k, p in enumerate(parts) if not (out / f"{args.tag}_s{shard:03d}_p{k:04d}.npz").exists()]  # 已寫出的分段檔略過（續跑）
-    print(f"shard {shard}/{nshards}: {len(mine)} of {len(keys)} games, {len(parts)} parts, {len(todo)} to do", flush=True)  # 回報工作量
+    print(f"shard {shard}/{nshards}: {len(mine)} of {len(keys)} games, {len(parts)} parts, {len(todo)} to do",  # 回報工作量
+        flush=True)  # 立即輸出，結束呼叫
     if not todo:  # 全部做完了
         return 0  # 直接結束
     config = torch.load(te.CKPT, map_location="cpu", weights_only=True)["config"]  # 讀網路設定給特徵抽取用
@@ -283,7 +301,8 @@ def main(argv=None):  # 命令列進入點
                 lens = [int(m.sum()) for m in sel]  # 每局目標方的手數
             if proj_g is None:  # 第一個分段：建立投影
                 with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):  # 只為取得主幹的通道數
-                    trunk, _, _, _ = trunk_features(model, torch.as_tensor(bins[:1]).cuda(), torch.as_tensor(globs[:1]).cuda(),  # 用一個局面跑主幹
+                    trunk, _, _, _ = trunk_features(model, torch.as_tensor(bins[:1]).cuda(),  # 用一個局面跑主幹
+                        torch.as_tensor(globs[:1]).cuda(),  # 第一個局面的全域特徵
                                                     torch.as_tensor(mover[:1]).cuda().long(), rows)  # 行棋方與詮釋資料列
                 proj_g, proj_l = te.projections(trunk.shape[1], trunk.device)  # 固定種子的隨機投影，與 AI_CUP_2026-1 的 trunk_extract.py 相同
             full = None  # 預設不存未投影的統計
@@ -303,9 +322,11 @@ def main(argv=None):  # 命令列進入點
             X = np.hstack([pooled_vecs.astype(np.float32), l.astype(np.float32)])  # 每手 128 維（全盤 64＋落點 64）
             start = 0  # 這局在逐手陣列中的起點
             for game_index, (ply_numbers, n_plies) in enumerate(zip(tsel, lens)):  # 逐局處理
-                for phase_index, phase_mask in enumerate((ply_numbers < 60, (ply_numbers >= 60) & (ply_numbers < 150), ply_numbers >= 150)):  # 三個階段的遮罩
+                for phase_index, phase_mask in enumerate(  # 三個階段的遮罩
+                        (ply_numbers < 60, (ply_numbers >= 60) & (ply_numbers < 150), ply_numbers >= 150)):  # 手數編號未滿 60、60 到 149、150 以上
                     if phase_mask.any():  # 這個階段有目標手
-                        phase[game_index, 128 * phase_index:128 * (phase_index + 1)] = X[start:start + n_plies][phase_mask].mean(axis=0)  # 該階段的平均
+                        phase[game_index, 128 * phase_index:128 * (phase_index + 1)] = X[start:start  # 該階段的平均
+                            + n_plies][phase_mask].mean(axis=0)  # 這一局在該階段各手的平均
                 start += n_plies  # 下一局的起點
             path = out / f"{args.tag}_s{shard:03d}_p{part_index:04d}.npz"  # 這個分段的輸出檔
             tmp = path.with_name(path.name + ".tmp.npz")  # 先寫暫存檔
@@ -315,19 +336,23 @@ def main(argv=None):  # 命令列進入點
                 fullp = np.zeros((len(lens), 3 * XF.shape[1]), np.float32)  # 三個階段的平均
                 start = 0  # 這局的起點
                 for game_index, (ply_numbers, n_plies) in enumerate(zip(tsel, lens)):  # 逐局處理
-                    for phase_index, phase_mask in enumerate((ply_numbers < 60, (ply_numbers >= 60) & (ply_numbers < 150), ply_numbers >= 150)):  # 三個階段
+                    for phase_index, phase_mask in enumerate(  # 三個階段
+                            (ply_numbers < 60, (ply_numbers >= 60) & (ply_numbers < 150), ply_numbers >= 150)):  # 手數編號未滿 60、60 到 149、150 以上
                         if phase_mask.any():  # 這個階段有目標手
-                            fullp[game_index, XF.shape[1] * phase_index:XF.shape[1] * (phase_index + 1)] = XF[start:start + n_plies][phase_mask].mean(axis=0)  # 該階段的平均
+                            fullp[game_index, XF.shape[1] * phase_index:XF.shape[1]  # 該階段的平均
+                                * (phase_index + 1)] = XF[start:start + n_plies][phase_mask].mean(axis=0)  # 未投影向量在該階段各手的平均
                     start += n_plies  # 下一局的起點
                 extra = {"full": full.astype(np.float16), "fullp": fullp.astype(np.float16)}  # 以 fp16 存，省空間
-            np.savez(tmp, keys=np.array([d[0] for d in done]), feats=feats, n_target=np.array(lens, np.int16), phase=phase, **extra)  # 寫出這個分段檔
+            np.savez(tmp, keys=np.array([d[0] for d in done]), feats=feats,  # 寫出這個分段檔
+                n_target=np.array(lens, np.int16), phase=phase, **extra)  # 主體手數、階段平均與額外的陣列
             os.replace(tmp, path)  # 原子換名：分段檔只會完整出現，續跑不會讀到寫一半的檔
             games_done += len(part)  # 累計局數
             plies_done += sum(len(d[3]) for d in done)  # 累計重播的手數
             if args.max_parts and games_done >= args.max_parts * args.part_size:  # 檢查用的上限
                 break  # 提早結束
             el = time.time() - start_time  # 已用時間
-            print(f"part {part_index + 1}/{len(parts)}: {games_done} games, {games_done / el:.1f} games/s, {plies_done / el:.0f} plies/s replayed", flush=True)  # 回報速度
+            print(f"part {part_index + 1}/{len(parts)}: {games_done} games, {games_done / el:.1f} games/s, "  # 回報速度
+                f"{plies_done / el:.0f} plies/s replayed", flush=True)  # 訊息後半：每秒重播的手數，立即輸出
     finally:  # 不論成功或失敗
         pool.close()  # 不再接受新任務
         pool.join()  # 等行程結束

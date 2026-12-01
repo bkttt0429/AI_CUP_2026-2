@@ -123,11 +123,14 @@ class OpeningModel:  # 開局退避模型
                 pb = self._p_bg(bctx, mv)  # 背景機率
                 for i in range(len(self.players)):  # 逐位候選人
                     cb = self.black[i].get(bctx)  # 該候選人在黑棋前綴下的計數
-                    p_black = ((cb[mv] if cb else 0) + self.alpha * pb) / (self.black_total[i].get(bctx, 0) + self.alpha)  # 黑棋前綴的機率，向背景收縮
+                    p_black = ((cb[mv] if cb else 0) + self.alpha  # 黑棋前綴的機率，向背景收縮
+                        * pb) / (self.black_total[i].get(bctx, 0) + self.alpha)  # 乘上背景機率，再除以前綴總數加 alpha
                     cf = self.full[i].get(fctx)  # 該候選人在完整前綴下的計數
-                    p_full = ((cf[mv] if cf else 0) + self.alpha_full * p_black) / (self.full_total[i].get(fctx, 0) + self.alpha_full)  # 完整前綴的機率，退避到黑棋前綴
+                    p_full = ((cf[mv] if cf else 0) + self.alpha_full  # 完整前綴的機率，退避到黑棋前綴
+                        * p_black) / (self.full_total[i].get(fctx, 0) + self.alpha_full)  # 乘上 p_black，再除以完整前綴總數加 alpha_full
                     out[i] += np.log(p_full)  # 累加對數機率
         return out  # 回傳 [n_players]
 
     def state(self):  # 輸出可存成 JSON 的狀態
-        return {"depth": self.depth, "alpha": self.alpha, "beta": self.beta, "alpha_full": self.alpha_full, "symmetry": self.symmetry, "players": list(self.players)}  # 參數與候選人
+        return {"depth": self.depth, "alpha": self.alpha, "beta": self.beta,  # 參數與候選人
+            "alpha_full": self.alpha_full, "symmetry": self.symmetry, "players": list(self.players)}  # 完整前綴參數、對稱旗標與候選人名單

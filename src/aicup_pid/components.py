@@ -43,7 +43,8 @@ def features_all(sgfs, workers=1):  # 計算所有棋局的風格特徵
 
 def fit_from_parsed(cand_keys_by_player, moves, feats, cfg):  # 擬合開局與風格兩個主線模型
     """(OpeningModel, StyleModel) fitted on already parsed games: moves / feats cover every key of cand_keys_by_player."""
-    opening = OpeningModel(depth=cfg.get("depth", 12), alpha=cfg.get("alpha", 2.0), beta=cfg.get("beta", 5.0), alpha_full=cfg.get("alpha_full", 1.0))  # 依設定建立開局模型
+    opening = OpeningModel(depth=cfg.get("depth", 12), alpha=cfg.get("alpha", 2.0),  # 依設定建立開局模型
+        beta=cfg.get("beta", 5.0), alpha_full=cfg.get("alpha_full", 1.0))  # 平滑參數 beta 與完整前綴的 alpha_full
     opening.fit({p: [moves[k] for k in keys] for p, keys in cand_keys_by_player.items()})  # 以候選人的棋局擬合
     style = StyleModel(shrink=cfg.get("shrink", 0.1))  # 依設定建立風格模型
     style.fit({p: np.stack([feats[k] for k in keys]) for p, keys in cand_keys_by_player.items()})  # 以候選人的特徵列擬合
@@ -62,14 +63,17 @@ def fit_models(cand_keys_by_player, sgfs, cfg, workers=1):  # 從棋譜開始擬
 
 def score_questions(opening, style, question_keys, moves, feats):  # 主線兩個成分的分數矩陣
     """{component: [Q, C]} for questions given as lists of game keys."""
-    S_o = np.stack([opening.log_scores([moves[k] for k in keys]) for keys in question_keys]) if question_keys else np.zeros((0, len(opening.players)))  # 開局成分的分數矩陣
-    S_s = np.stack([style.log_scores(np.stack([feats[k] for k in keys])) for keys in question_keys]) if question_keys else np.zeros((0, len(style.players)))  # 風格成分的分數矩陣
+    S_o = (np.stack([opening.log_scores([moves[k] for k in keys]) for keys in question_keys])  # 開局成分的分數矩陣
+        if question_keys else np.zeros((0, len(opening.players))))  # 沒有題目時回傳 0 列的空矩陣
+    S_s = (np.stack([style.log_scores(np.stack([feats[k] for k in keys])) for keys in question_keys])  # 風格成分的分數矩陣
+        if question_keys else np.zeros((0, len(style.players))))  # 沒有題目時回傳 0 列的空矩陣
     return {"opening": S_o, "style": S_s}  # 回傳兩個主線成分
 
 
 def fit_local(cand_keys_by_player, moves, cfg):  # 擬合局部棋形模型
     """LocalModel on the candidates' parsed games (cfg keys local_alpha, local_beta, local_start)."""
-    model = LocalModel(alpha=cfg.get("local_alpha", 2.0), beta=cfg.get("local_beta", 5.0), start=cfg.get("local_start", 12))  # 依設定建立模型
+    model = LocalModel(alpha=cfg.get("local_alpha", 2.0),  # 依設定建立模型
+        beta=cfg.get("local_beta", 5.0), start=cfg.get("local_start", 12))  # 參數 beta 與局部棋形的起始手數
     return model.fit({p: [moves[k] for k in keys] for p, keys in cand_keys_by_player.items()})  # 以候選人的棋局擬合
 
 
@@ -95,19 +99,22 @@ def score_hd(model, question_keys, sgfs):  # 讓子習慣成分的分數矩陣
 
 def fit_orient(cand_keys_by_player, moves, cfg):  # 擬合棋盤方向模型
     """OrientModel on the candidates' parsed games (cfg keys orient_alpha, orient_beta, orient_depth, orient_raw)."""
-    model = OrientModel(alpha=cfg.get("orient_alpha", 2.0), beta=cfg.get("orient_beta", 5.0), depth=cfg.get("orient_depth", 12), n_raw=cfg.get("orient_raw", 1))  # 依設定建立模型
+    model = OrientModel(alpha=cfg.get("orient_alpha", 2.0), beta=cfg.get("orient_beta", 5.0),  # 依設定建立模型
+        depth=cfg.get("orient_depth", 12), n_raw=cfg.get("orient_raw", 1))  # 前綴深度與原始座標符記的手數 n_raw
     return model.fit({p: [moves[k] for k in keys] for p, keys in cand_keys_by_player.items()})  # 以候選人的棋局擬合
 
 
 def fit_opening_raw(cand_keys_by_player, moves, cfg):  # 擬合原始座標的開局模型
     """The opening back-off model on raw coordinates (no symmetry normalisation; same depth / alpha / beta / alpha_full)."""
-    model = OpeningModel(depth=cfg.get("depth", 12), alpha=cfg.get("alpha", 2.0), beta=cfg.get("beta", 5.0), alpha_full=cfg.get("alpha_full", 1.0), symmetry=False)  # 關閉對稱正規化
+    model = OpeningModel(depth=cfg.get("depth", 12), alpha=cfg.get("alpha", 2.0),  # 關閉對稱正規化
+        beta=cfg.get("beta", 5.0), alpha_full=cfg.get("alpha_full", 1.0), symmetry=False)  # 其餘平滑參數，並設 symmetry=False
     return model.fit({p: [moves[k] for k in keys] for p, keys in cand_keys_by_player.items()})  # 以候選人的棋局擬合
 
 
 def fit_ref(ref_keys_by_player, moves, cfg):  # 擬合參考玩家親和度模型
     """RefModel on the reference players' parsed games (cfg keys ref_alpha, ref_beta, local_start, orient_depth, ref_orient_raw)."""
-    model = RefModel(alpha=cfg.get("ref_alpha", 2.0), beta=cfg.get("ref_beta", 5.0), local_start=cfg.get("local_start", 12),  # 平滑參數與局部棋形起始手數
+    model = RefModel(alpha=cfg.get("ref_alpha", 2.0),  # 平滑參數與局部棋形起始手數
+        beta=cfg.get("ref_beta", 5.0), local_start=cfg.get("local_start", 12),  # 參數 beta 與局部棋形的起始手數
                      orient_depth=cfg.get("orient_depth", 12), orient_raw=cfg.get("ref_orient_raw", 2))  # 方向符記的設定
     return model.fit({p: [moves[k] for k in keys] for p, keys in ref_keys_by_player.items()})  # 以參考玩家的棋局擬合
 
@@ -123,7 +130,8 @@ def score_ref(model, cand_keys_by_player, question_keys, moves):  # 參考親和
     return cosine_scores(Q, C)  # 輪廓之間的餘弦
 
 
-def score_components(comps, opening, style, question_keys, moves, feats, local=None, hd=None, sgfs=None, orient=None, opening_raw=None, ref=None, trunk=None, emb=None):  # 依融合文件組出所需成分
+def score_components(comps, opening, style, question_keys, moves, feats, local=None,  # 依融合文件組出所需成分
+        hd=None, sgfs=None, orient=None, opening_raw=None, ref=None, trunk=None, emb=None):  # 選用的模型與矩陣：HD、方向、參考、主幹、嵌入等
     """{component: [Q, C]} for the named components: the two production ones, plus 'local' / 'orient' / 'opening_raw'
     (model given), 'hd' (model and the sgf strings given), 'ref' (the [Q, C] matrix of score_ref) and 'trunk' (the
     [Q, C] matrix of aicup_pid.trunkstyle.score_trunk) and 'emb' (aicup_pid.embed.score_embed); the last three are
@@ -135,7 +143,8 @@ def score_components(comps, opening, style, question_keys, moves, feats, local=N
         comp_scores["ref"] = ref  # 直接使用呼叫端算好的矩陣
     if "trunk" in comps:  # 需要主幹風格
         if trunk is None:  # 呼叫端沒有提供
-            raise ValueError("the fusion names 'trunk' but no trunk-style matrix was given (aicup_pid.trunkstyle.score_trunk)")  # 中止並說明
+            raise ValueError(  # 中止並說明
+                "the fusion names 'trunk' but no trunk-style matrix was given (aicup_pid.trunkstyle.score_trunk)")  # 訊息：融合列出 trunk 卻沒有給主幹風格矩陣
         comp_scores["trunk"] = trunk  # 直接使用呼叫端算好的矩陣
     if "emb" in comps:  # 需要每局嵌入
         if emb is None:  # 呼叫端沒有提供

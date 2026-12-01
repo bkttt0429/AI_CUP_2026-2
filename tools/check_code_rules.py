@@ -57,7 +57,8 @@ def docstring_lines(tree):  # 找出所有 docstring 佔用的行號
         body = getattr(node, "body", None)  # 取得敘述列表（沒有時為 None）
         has_doc = isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and body  # 只有這四種節點有 docstring
         first = body[0] if has_doc else None  # 第一個敘述
-        if first is not None and isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):  # 第一個敘述是字串常數，即 docstring
+        if first is not None and isinstance(first, ast.Expr) and isinstance(first.value,  # 第一個敘述是字串常數，即 docstring
+                ast.Constant) and isinstance(first.value.value, str):  # 且該常數的值是字串
             lines.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))  # docstring 的每一行（含結尾引號那一行）都不需要註解
             if not CJK.search(first.value.value):  # docstring 沒有中文
                 bad.append((first.lineno, name or "<module>"))  # 記下起始行與限定名稱
@@ -72,7 +73,8 @@ def known_docstrings():  # 讀取既有英文 docstring 的基準檔
     """回傳基準檔記錄的「檔案:限定名稱」集合；只讀一次。"""
     if not hasattr(known_docstrings, "cache"):  # 第一次呼叫才讀檔
         text = DOC_BASELINE.read_text("utf-8") if DOC_BASELINE.exists() else ""  # 沒有基準檔時視為空
-        known_docstrings.cache = {entry.strip() for entry in text.splitlines() if entry.strip() and not entry.startswith("#")}  # 去掉說明與空行
+        known_docstrings.cache = {entry.strip() for entry in text.splitlines()  # 去掉說明與空行
+            if entry.strip() and not entry.startswith("#")}  # 略過空行與井字號開頭的說明列
     return known_docstrings.cache  # 回傳快取的集合
 
 
@@ -136,7 +138,8 @@ def shell_comment_start(line, quote=""):  # 找出 shell 單行中註解開始�
                 quote = ""  # 離開引號
         elif ch in "'\"":  # 遇到開始引號
             quote = ch  # 進入引號
-        elif ch == "#" and (scan_index == 0 or line[scan_index - 1] in " \t;|&(") and line[max(0, scan_index - 1):scan_index + 1] not in ("$#", "{#"):  # 位於字首的 #
+        elif (ch == "#" and (scan_index == 0 or line[scan_index - 1] in " \t;|&(")  # 位於字首的 #
+                and line[max(0, scan_index - 1):scan_index + 1] not in ("$#", "{#")):  # 排除接在 $ 或 { 之後的井字號
             return scan_index, quote  # 這是註解的開頭
         scan_index += 1  # 前進一個字元
     return -1, quote  # 整行沒有註解
@@ -218,7 +221,8 @@ def group_key(where_list):  # 產生不受行號影響的群組識別字串
 
 def archive_digest(paths):  # 計算封存區每個檔案的雜湊
     """回傳 {路徑: sha256}，只含封存區（doc_rules.ARCHIVE_PREFIXES）底下的檔案。"""
-    return {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in paths if p.startswith(doc_rules.ARCHIVE_PREFIXES)}  # 逐檔計算
+    return {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest()  # 逐檔計算
+        for p in paths if p.startswith(doc_rules.ARCHIVE_PREFIXES)}  # 只取封存資料夾下的檔案
 
 
 def write_baselines(paths):  # 依目前狀態重寫兩個基準檔
@@ -293,7 +297,8 @@ def main(argv):  # 命令列進入點
         problems += check_python(p, text) if p.endswith(".py") else check_shell(p, text)  # 依類型檢查
     known = set()  # 基準檔記錄的既有重複
     if DUP_BASELINE.exists():  # 有基準檔時讀入
-        known = {entry.strip() for entry in DUP_BASELINE.read_text("utf-8").splitlines() if entry.strip() and not entry.startswith("#")}  # 去掉說明與空行
+        known = {entry.strip() for entry in DUP_BASELINE.read_text("utf-8").splitlines()  # 去掉說明與空行
+            if entry.strip() and not entry.startswith("#")}  # 略過空行與井字號開頭的說明列
     for where in duplicate_groups([p for p in paths if in_scope(p)]).values():  # 全範圍的重複群組
         if group_key(where) not in known:  # 不在基準內的才是新增的重複
             problems.append("重複函式（請抽到共用模組）：" + ", ".join(where))  # 回報

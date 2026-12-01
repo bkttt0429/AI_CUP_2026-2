@@ -13,7 +13,8 @@ LINES = (1, 2, 3, 4)  # 第 5 線以上歸入最後一格
 POINT_TYPES = ("44", "34", "33", "35", "45", "other")  # 開局點位類型：星位、小目、三三、目外、高目、其他
 FEATURE_NAMES = (["log_moves", "black_moves", *[f"line_{k}" for k in (*LINES, "5plus")],  # 特徵名稱：長度與各線的比例
                   *[f"first_{t}" for t in POINT_TYPES], *[f"second_{t}" for t in POINT_TYPES],  # 黑棋第一、二手的點位類型
-                  "prev_le2", "prev_3to5", "prev_ge6", "prev_mean", "opp_le1", "opp_2", "opp_3to5", "opp_ge6", "contact",  # 與己方上一手、白棋上一手的距離及接觸手
+                  "prev_le2", "prev_3to5", "prev_ge6", "prev_mean",  # 與己方上一手、白棋上一手的距離及接觸手
+                  "opp_le1", "opp_2", "opp_3to5", "opp_ge6", "contact",  # 與白棋上一手的距離分段及接觸手
                   "captures_made", "stones_lost", "early_line3", "early_line4"])  # 提子、被提子與早期的三、四線比例
 
 
@@ -117,10 +118,12 @@ def game_features(moves, early=30):  # 一局棋的風格特徵列
             features[f"{name}_{firsts[j]}"] = 1.0  # 點位類型的 one-hot
     if prev_d:  # 有與己方上一手的距離
         d = np.asarray(prev_d)  # 轉成陣列以便計算各距離段的比例
-        features["prev_le2"], features["prev_3to5"], features["prev_ge6"], features["prev_mean"] = float((d <= 2).mean()), float(((d >= 3) & (d <= 5)).mean()), float((d >= 6).mean()), float(d.mean())  # 分段比例與平均距離
+        features["prev_le2"], features["prev_3to5"], features["prev_ge6"], features["prev_mean"] = float(  # 分段比例與平均距離
+            (d <= 2).mean()), float(((d >= 3) & (d <= 5)).mean()), float((d >= 6).mean()), float(d.mean())  # 距離 2 以內、3 到 5、6 以上的比例與平均
     if opp_d:  # 有與白棋上一手的距離
         d = np.asarray(opp_d)  # 轉成陣列以便計算各距離段的比例
-        features["opp_le1"], features["opp_2"], features["opp_3to5"], features["opp_ge6"] = float((d <= 1).mean()), float((d == 2).mean()), float(((d >= 3) & (d <= 5)).mean()), float((d >= 6).mean())  # 分段比例
+        features["opp_le1"], features["opp_2"], features["opp_3to5"], features["opp_ge6"] = (float((d <= 1).mean()),  # 分段比例
+            float((d == 2).mean()), float(((d >= 3) & (d <= 5)).mean()), float((d >= 6).mean()))  # 距離 2、3 到 5、6 以上的比例
     features["contact"] = contact / n_black  # 接觸手的比例
     features["captures_made"], features["stones_lost"] = float(captures), float(lost)  # 提子數與被提子數
     if early_lines:  # 有早期的落子

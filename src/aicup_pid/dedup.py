@@ -86,8 +86,10 @@ def build_training_index(train_dir, workers=1, chunksize=20000, max_games=None, 
                         break  # 停止讀這個檔
                 texts = chunk["sgf_content"].tolist()  # 這一塊的棋譜文字
                 res = pool.map(_hash_one, texts, chunksize=256) if pool else [_hash_one(s) for s in texts]  # 計算雜湊與長度
-                frames.append(pd.DataFrame({"player_id": chunk["player_id"].to_numpy(), "rank": chunk["rank"].to_numpy(),  # 這一塊每局的資訊：玩家與等級
-                                            "game_key": (chunk["rank"] + ":" + chunk["game_id"]).to_numpy(), "color": chunk["color"].to_numpy(),  # 棋局鍵 '等級:game_id' 與執色
+                frames.append(pd.DataFrame({"player_id": chunk["player_id"].to_numpy(),  # 這一塊每局的資訊：玩家與等級
+                            "rank": chunk["rank"].to_numpy(),  # 等級欄
+                                            "game_key": (chunk["rank"] + ":" + chunk["game_id"]).to_numpy(),  # 棋局鍵 '等級:game_id' 與執色
+                                            "color": chunk["color"].to_numpy(),  # 執色欄
                                             "n_moves": np.array([m for _, m, _ in res], dtype=np.int32),  # 總手數
                                             "n_black": np.array([b for _, _, b in res], dtype=np.int32)}))  # 黑棋手數
                 for i, (h, _, _) in enumerate(res):  # 登記每局的雜湊
@@ -97,7 +99,8 @@ def build_training_index(train_dir, workers=1, chunksize=20000, max_games=None, 
                 n_file += len(chunk)  # 累計該檔的局數
                 if max_games is not None and n_total >= max_games:  # 達到上限
                     break  # 停止讀這個檔
-            log(f"training index: {path.name} {n_file} games in {time.time() - file_start:.0f} s ({n_total} so far)", flush=True)  # 回報進度
+            log(f"training index: {path.name} {n_file} games in {time.time() - file_start:.0f} s ({n_total} so far)",  # 回報進度
+                flush=True)  # 立即輸出，結束呼叫
             if max_games is not None and n_total >= max_games:  # 達到上限
                 break  # 不再讀其他檔
     finally:  # 不論成功與否

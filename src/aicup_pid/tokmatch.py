@@ -38,14 +38,17 @@ def scores(c_tok, c_owner, c_ply, C, q_tok, q_game, q_ply, n_q, ks=(20, 5), spli
     grid_at[own[order] * grid_width + slot] = order  # 填補後的 [C, grid_width] 網格中，每一格放的是哪個候選符記
     first_k = ks[0]  # 分前後段統計時使用的 k
     out = {f"vote{k}": torch.zeros(n_q, C, device=device) for k in ks}  # 各 k 的投票累計
-    out.update({f"vote{first_k}_open": torch.zeros(n_q, C, device=device), f"vote{first_k}_mid": torch.zeros(n_q, C, device=device), "maxsim": torch.zeros(n_q, C, device=device)})  # 前段、後段投票與最大相似度
-    q_game_d, q_ply_d = torch.as_tensor(np.asarray(q_game)).long().to(device), torch.as_tensor(np.asarray(q_ply)).long().to(device)  # 題目符記所屬的棋局與手數
+    out.update({f"vote{first_k}_open": torch.zeros(n_q, C, device=device),  # 前段、後段投票與最大相似度
+            f"vote{first_k}_mid": torch.zeros(n_q, C, device=device), "maxsim": torch.zeros(n_q, C, device=device)})  # 後段投票與最大相似度的零矩陣
+    q_game_d, q_ply_d = (torch.as_tensor(np.asarray(q_game)).long().to(device),  # 題目符記所屬的棋局與手數
+        torch.as_tensor(np.asarray(q_ply)).long().to(device))  # 手數轉成長整數張量並搬到裝置
     for i in range(0, len(qt_all), chunk):  # 題目符記分塊處理以控制記憶體
         chunk_tokens, chunk_games, qp = qt_all[i:i + chunk].to(device), q_game_d[i:i + chunk], q_ply_d[i:i + chunk]  # 這一塊的符記、棋局與手數
         S = (chunk_tokens @ cand_tokens.T).float()  # [chunk, 候選符記數]：題目符記對候選符記的餘弦
         top = S.topk(max(ks), dim=1)  # 每個題目符記最近的候選符記
         for k in ks:  # 每一種 k
-            v = torch.zeros(len(chunk_tokens), C, device=device).scatter_add_(1, own[top.indices[:, :k]], top.values[:, :k].clamp(min=0))  # 投票給前 k 個近鄰的擁有者，票重為截到 0 以上的餘弦
+            v = torch.zeros(len(chunk_tokens), C, device=device).scatter_add_(1,  # 投票給前 k 個近鄰的擁有者，票重為截到 0 以上的餘弦
+                own[top.indices[:, :k]], top.values[:, :k].clamp(min=0))  # 近鄰的擁有者索引與截到 0 以上的餘弦
             out[f"vote{k}"].index_add_(0, chunk_games, v)  # 累加到所屬的題目棋局
             if k == first_k:  # 第一個 k 另外分前後段
                 out[f"vote{first_k}_open"].index_add_(0, chunk_games, v * (qp < split)[:, None])  # 第 split 手之前
@@ -68,7 +71,8 @@ def component(arrays, cands, questions, players=None, **score_options):  # 一�
     pick = lambda rows: (arrays["GL"][rows], arrays["MOV"][rows], arrays["LEN"][rows], arrays["SUBJ"][rows])  # noqa: E731  取出指定列的四個陣列
     c_tok, c_game, c_ply = game_tokens(*pick(c_rows))  # 候選人的符記
     q_tok, q_game, q_ply = game_tokens(*pick(q_rows))  # 題目的符記
-    per_game = scores(c_tok, c_own_game[c_game.numpy()], c_ply, len(players), q_tok, q_game, q_ply, len(q_rows), **score_options)  # 每局題目棋的分數
+    per_game = scores(c_tok, c_own_game[c_game.numpy()], c_ply,  # 每局題目棋的分數
+        len(players), q_tok, q_game, q_ply, len(q_rows), **score_options)  # 候選人數、題目符記與其棋局、手數及計分選項
     n = np.bincount(q_of, minlength=len(questions))[:, None]  # 每題的局數
     out = {}  # 各分數的 [Q, C]
     for name, M in per_game.items():  # 每一種比對分數

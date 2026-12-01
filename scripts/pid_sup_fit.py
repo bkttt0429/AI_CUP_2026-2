@@ -33,12 +33,15 @@ def main(argv=None):  # 求投影並寫出 npz
     ap.add_argument("--k", type=int, default=64)  # 投影後的維度
     ap.add_argument("--min-games", type=int, default=8)  # 玩家至少要有的局數
     ap.add_argument("--out", required=True)  # 輸出的投影檔
-    ap.add_argument("--blocks", nargs="+", default=None, choices=("g", "x", "e"), help="blocks of per-game means to project jointly (default: g x through pid_sup.fit)")  # 要一起投影的平均區塊
+    ap.add_argument("--blocks", nargs="+", default=None, choices=("g", "x", "e"),  # 要一起投影的平均區塊
+        help="blocks of per-game means to project jointly (default: g x through pid_sup.fit)")  # 說明：預設為 g x，經 pid_sup.fit 擬合
     args = ap.parse_args(argv)  # 解析參數
     start_time = time.time()  # 計時起點
     assert 0 not in args.fit_folds, "fold 0 is never read"  # 第 0 折一律不使用
-    games = v2.training_games(aicup_pid.TRAIN_DIR).merge(pd.read_csv(FOLDS_CSV, dtype={"player_id": str})[["player_id", "fold"]], on="player_id")  # 每局訓練棋局附上其玩家的折
-    owner_of = dict(zip(games.game_key[games.fold.isin(args.fit_folds)], games.player_id[games.fold.isin(args.fit_folds)]))  # 指定折的棋局：棋局鍵 -> 玩家
+    games = v2.training_games(aicup_pid.TRAIN_DIR).merge(  # 每局訓練棋局附上其玩家的折
+        pd.read_csv(FOLDS_CSV, dtype={"player_id": str})[["player_id", "fold"]], on="player_id")  # 以 player_id 併入玩家的折別表
+    owner_of = dict(zip(games.game_key[games.fold.isin(args.fit_folds)],  # 指定折的棋局：棋局鍵 -> 玩家
+            games.player_id[games.fold.isin(args.fit_folds)]))  # 對應的玩家編號，用同一個折篩選
     rows = {}  # 棋局鍵 -> 每局列
     for d in args.rows:  # 每個資料夾
         for f in sorted(glob.glob(f"{d}/*.npz")):  # 每個檔案
@@ -64,10 +67,12 @@ def main(argv=None):  # 求投影並寫出 npz
     keep = np.isin(owners, u[c >= args.min_games])  # 只留局數足夠的玩家
     X, owners = np.stack([rows[k] for k in keys])[keep], owners[keep]  # 求投影用的資料
     mu, sd, W, lam = pid_sup.fit_means(X, owners, args.k) if args.blocks else pid_sup.fit(X, owners, args.k)  # 求有監督投影
-    print(f"{len(X)} games of {len(set(owners.tolist()))} players of folds {args.fit_folds}; between / within ratio of directions 1, 8, 16, 32, {args.k}: "  # 印出局數、玩家數與折
+    print(f"{len(X)} games of {len(set(owners.tolist()))} players of folds {args.fit_folds}; between / within ratio of "  # 印出局數、玩家數與折
+        f"directions 1, 8, 16, 32, {args.k}: "  # 訊息中段：要列出變異比的方向序號
           + " ".join(f"{lam[i - 1]:.2f}" for i in (1, 8, 16, 32, args.k)) + f" ({time.time() - start_time:.0f} s)")  # 以及幾個方向的玩家間／玩家內變異比
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
-    np.savez(args.out, mu=mu, sd=sd, W=W, ratio=lam.astype(np.float32), fit_folds=np.array(args.fit_folds), games=np.array(len(X)), **({"blocks": np.array(args.blocks)} if args.blocks else {}))  # 寫出投影、變異比與設定
+    np.savez(args.out, mu=mu, sd=sd, W=W, ratio=lam.astype(np.float32), fit_folds=np.array(args.fit_folds),  # 寫出投影、變異比與設定
+        games=np.array(len(X)), **({"blocks": np.array(args.blocks)} if args.blocks else {}))  # 局數；有指定區塊時一併記錄
     print(f"wrote {args.out}")  # 回報輸出位置
     return 0  # 成功
 

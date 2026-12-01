@@ -49,4 +49,5 @@ class HDModel:  # 讓子習慣的候選人模型
         return self.logp @ self._counts(sgfs)  # 各類別的 log p 乘以局數後相加
 
     def state(self):  # 輸出可存成 JSON 的狀態
-        return {"alpha": self.alpha, "beta": self.beta, "players": list(self.players), "class_counts": self.class_counts}  # 參數、候選人與背景計數
+        return {"alpha": self.alpha, "beta": self.beta,  # 參數、候選人與背景計數
+            "players": list(self.players), "class_counts": self.class_counts}  # 候選人名單與背景類別計數

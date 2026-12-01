@@ -38,7 +38,8 @@ def log(msg):  # 印出帶時間的訊息
 def main():  # 驅動程式本體
     ap = argparse.ArgumentParser()  # 命令列參數
     ap.add_argument("--dir", required=True)  # 任務佇列資料夾
-    ap.add_argument("--idle-exit", type=float, default=30.0, help="minutes without a running or waiting task after which the driver ends (0: never)")  # 閒置多久後結束
+    ap.add_argument("--idle-exit", type=float, default=30.0,  # 閒置多久後結束
+        help="minutes without a running or waiting task after which the driver ends (0: never)")  # 說明：沒有執行中或等待中任務達這麼多分鐘即結束（0 = 不結束）
     ap.add_argument("--poll", type=float, default=15.0)  # 輪詢間隔（秒）
     ap.add_argument("--dry-run", action="store_true")  # 不使用 srun 的測試模式
     args = ap.parse_args()  # 解析參數
@@ -48,7 +49,8 @@ def main():  # 驅動程式本體
     if args.dry_run:  # 測試模式
         nodes = ["n1", "n2", "n3"]  # 假的節點名稱
     else:  # 正式執行
-        nodes = subprocess.run(["scontrol", "show", "hostnames", os.environ["SLURM_JOB_NODELIST"]], capture_output=True, text=True).stdout.split()  # 展開工作分配到的節點清單
+        nodes = subprocess.run(["scontrol", "show", "hostnames", os.environ["SLURM_JOB_NODELIST"]],  # 展開工作分配到的節點清單
+            capture_output=True, text=True).stdout.split()  # 擷取文字輸出並拆成節點名稱清單
     log(f"queue driver on {os.uname().nodename}; job {job}; {len(nodes)} nodes: {' '.join(nodes)}; queue {queue_dir}")  # 回報驅動程式的位置與節點
     tasks, seen, serial, last, idle_since = {}, {}, 0, "", time.time()  # 任務表、看過的任務檔版本、步驟序號、上次的摘要、閒置起點
 
@@ -67,21 +69,28 @@ def main():  # 驅動程式本體
             if task_spec.get("node") and task_spec["node"] not in nodes:  # 釘的節點不在這個工作中
                 log(f"task {name}: node {task_spec['node']} is not in this job - not accepted")  # 回報不接受
                 continue  # 略過
-            tasks[name] = dict(cmd=task_spec["cmd"], env=str(task_spec.get("env", "")), needs=list(task_spec.get("needs", [])), prio=float(task_spec.get("prio", 5)), max_starts=int(task_spec.get("starts", 1)),  # 任務的設定
-                           pin=task_spec.get("node"), status="waiting", starts=0, node=None, proc=None, t0=0.0, log=None, mins=0.0)  # 與執行狀態
-            log(f"new task {name}: prio {tasks[name]['prio']:g}, needs {' '.join(tasks[name]['needs']) or '-'}, starts {tasks[name]['max_starts']}: {task_spec['cmd'][:160]}")  # 回報新任務
+            tasks[name] = dict(cmd=task_spec["cmd"], env=str(task_spec.get("env", "")),  # 任務的設定
+                needs=list(task_spec.get("needs", [])), prio=float(task_spec.get("prio", 5)),  # 前置任務清單與優先度（預設 5）
+                max_starts=int(task_spec.get("starts", 1)),  # 最多可啟動的次數（預設 1）
+                           pin=task_spec.get("node"), status="waiting", starts=0,  # 與執行狀態
+                           node=None, proc=None, t0=0.0, log=None, mins=0.0)  # 節點、行程、起始時間、紀錄檔與分鐘數的初值
+            log(f"new task {name}: prio {tasks[name]['prio']:g}, needs {' '.join(tasks[name]['needs']) or '-'}, starts "  # 回報新任務
+                f"{tasks[name]['max_starts']}: {task_spec['cmd'][:160]}")  # 訊息後半：可啟動次數與指令的前 160 個字元
 
     def start(name, node):  # 在指定節點啟動一個任務
         nonlocal serial  # 遞增外層的步驟序號
         task = tasks[name]  # 任務資料
         serial += 1  # 新的步驟序號
         fake = f"{job}{serial:02d}"  # 給任務自己的工作編號字串
-        task.update(status="running", node=node, t0=time.time(), starts=task["starts"] + 1, log=f"logs/nano4/q-{job}-{name}-{task['starts'] + 1}.out")  # 標成執行中並決定紀錄檔
+        task.update(status="running", node=node, t0=time.time(), starts=task["starts"] + 1,  # 標成執行中並決定紀錄檔
+            log=f"logs/nano4/q-{job}-{name}-{task['starts'] + 1}.out")  # 紀錄檔名含工作編號、任務名稱與第幾次啟動
         inner = f"export SLURM_JOB_ID={fake} {task['env']}; exec {task['cmd']}"  # 設定環境變數後執行指令
         if args.dry_run:  # 測試模式
-            task["proc"] = subprocess.Popen(["bash", "-c", task["cmd"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # 直接在本機執行
+            task["proc"] = subprocess.Popen(["bash", "-c", task["cmd"]],  # 直接在本機執行
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # 標準輸出與標準錯誤都丟棄
         else:  # 正式執行
-            task["proc"] = subprocess.Popen(["srun", "--nodes=1", "--ntasks=1", "--cpus-per-task=96", "--gres=gpu:8", f"--nodelist={node}",  # 單一節點、8 張 GPU 的 srun 步驟
+            task["proc"] = subprocess.Popen(["srun", "--nodes=1", "--ntasks=1",  # 單一節點、8 張 GPU 的 srun 步驟
+                    "--cpus-per-task=96", "--gres=gpu:8", f"--nodelist={node}",  # 96 個 CPU、8 張 GPU，並指定節點
                                           f"--output={task['log']}", f"--error={task['log']}", "bash", "-c", inner])  # 輸出與錯誤都寫到任務的紀錄檔
         log(f"start {name} on {node} (start {task['starts']}, id {fake}) -> {task['log']}")  # 回報啟動
 
@@ -115,17 +124,22 @@ def main():  # 驅動程式本體
                 t["status"] = "done"  # 標成完成
                 log(f"done {name} on {t['node']} ({t['mins']:.0f} min)")  # 回報
             else:  # 失敗
-                tail = "" if args.dry_run else subprocess.run(f"tail -n 4 {t['log']} | cut -c1-200", shell=True, capture_output=True, text=True).stdout.strip().replace("\n", " | ")  # 取紀錄檔的最後 4 行
+                tail = "" if args.dry_run else subprocess.run(f"tail -n 4 {t['log']} | cut -c1-200",  # 取紀錄檔的最後 4 行
+                    shell=True, capture_output=True, text=True).stdout.strip().replace("\n", " | ")  # 經 shell 執行，把換行改成直線分隔
                 if t["starts"] >= t["max_starts"]:  # 啟動次數已用完
                     t["status"] = "failed"  # 標成失敗
-                    log(f"ALERT {name} failed (start {t['starts']} of {t['max_starts']}, on {t['node']}, {t['mins']:.0f} min, rc {exit_code}): {tail}")  # 發出警示
+                    log(f"ALERT {name} failed (start {t['starts']} of {t['max_starts']}, on {t['node']}, "  # 發出警示
+                        f"{t['mins']:.0f} min, rc {exit_code}): {tail}")  # 訊息後半：分鐘數、結束碼與紀錄檔結尾
                 else:  # 還能重試
                     t["status"] = "waiting"  # 回到等待，之後盡量換到其他節點再啟動
-                    log(f"{name} ended with an error on {t['node']} after {t['mins']:.0f} min (rc {exit_code}), will start again: {tail}")  # 回報將重試
+                    log(f"{name} ended with an error on {t['node']} after {t['mins']:.0f} min (rc {exit_code}), will "  # 回報將重試
+                        f"start again: {tail}")  # 訊息後半：會再啟動，並附紀錄檔結尾
         for name, t in tasks.items():  # 前置任務永遠無法完成的任務
-            if t["status"] == "waiting" and any(tasks[n]["status"] in ("failed", "cancelled", "blocked") for n in t["needs"] if n in tasks):  # 前置任務失敗、取消或被擋
+            if t["status"] == "waiting" and any(tasks[n]["status"] in ("failed", "cancelled", "blocked")  # 前置任務失敗、取消或被擋
+                    for n in t["needs"] if n in tasks):  # 只檢查佇列裡存在的前置任務
                 t["status"] = "blocked"  # 標成 blocked（不會自動解除）
-                log(f"ALERT {name} is blocked: needs {' '.join(n for n in t['needs'] if n in tasks and tasks[n]['status'] != 'done')}")  # 列出未完成的前置任務
+                log(f"ALERT {name} is blocked: needs "  # 列出未完成的前置任務
+                    f"{' '.join(n for n in t['needs'] if n in tasks and tasks[n]['status'] != 'done')}")  # 訊息後半：尚未完成的前置任務名稱
         busy = {t["node"] for t in tasks.values() if t["status"] == "running"}  # 正在執行任務的節點
         free = [n for n in nodes if n not in busy and n not in bad]  # 空閒且不是壞節點的節點
         if not stopping:  # 沒有要求停止時才啟動新任務
@@ -142,15 +156,20 @@ def main():  # 驅動程式本體
                     node = next((n for n in free if n != t["node"]), free[0])  # 有其他空閒節點時，不用上次啟動它的節點
                 free.remove(node)  # 這個節點不再空閒
                 start(name, node)  # 啟動任務
-        count = {k: sum(1 for t in tasks.values() if t["status"] == k) for k in ("waiting", "running", "done", "failed", "cancelled", "blocked")}  # 各狀態的任務數
+        count = {k: sum(1 for t in tasks.values() if t["status"] == k)  # 各狀態的任務數
+            for k in ("waiting", "running", "done", "failed", "cancelled", "blocked")}  # 逐一統計六種狀態
         summary = " ".join(f"{k}:{v}" for k, v in count.items() if v or k in ("waiting", "running", "done"))  # 狀態摘要
         if summary != last:  # 摘要有變化時才記錄
-            log("tasks " + summary + " | running: " + (" ".join(f"{n}@{t['node'][-3:]}" for n, t in tasks.items() if t["status"] == "running") or "-") + f" | free nodes: {len(free)}")  # 印出摘要、執行中的任務與空閒節點數
+            log("tasks " + summary + " | running: "  # 印出摘要、執行中的任務與空閒節點數
+                + (" ".join(f"{n}@{t['node'][-3:]}" for n, t in tasks.items() if t["status"] == "running") or "-")  # 執行中的任務與節點尾碼，沒有時顯示 -
+                + f" | free nodes: {len(free)}")  # 訊息結尾：空閒節點數
             last = summary  # 記下這次的摘要
-        lines = [f"{time.strftime('%F %T')} job {job}: {summary}; free nodes: {' '.join(n[-3:] for n in free) or '-'}{'; STOP' if stopping else ''}"]  # status.txt 的第一行：時間、摘要與空閒節點
+        lines = [f"{time.strftime('%F %T')} job {job}: {summary}; free nodes: "  # status.txt 的第一行：時間、摘要與空閒節點
+            f"{' '.join(n[-3:] for n in free) or '-'}{'; STOP' if stopping else ''}"]  # 空閒節點的尾碼，停止中時加註 STOP
         for name, t in tasks.items():  # 每個任務一行
             mins = (now - t["t0"]) / 60 if t["status"] == "running" else t["mins"]  # 執行中的任務以現在時間計算
-            lines.append(f"{name:28s} {t['status']:9s} {(t['node'] or '-'):12s} start {t['starts']}/{t['max_starts']} {mins:6.0f} min  {t['log'] or ''}")  # 名稱、狀態、節點、啟動次數、分鐘數與紀錄檔
+            lines.append(f"{name:28s} {t['status']:9s} {(t['node'] or '-'):12s} start {t['starts']}/{t['max_starts']} "  # 名稱、狀態、節點、啟動次數、分鐘數與紀錄檔
+                f"{mins:6.0f} min  {t['log'] or ''}")  # 訊息後半：分鐘數與紀錄檔路徑
         tmp = queue_dir / "status.txt.tmp"  # 先寫暫存檔
         tmp.write_text("\n".join(lines) + "\n")  # 寫入狀態
         os.replace(tmp, queue_dir / "status.txt")  # 換名，讀的人不會看到寫到一半的檔

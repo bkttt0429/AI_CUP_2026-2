@@ -27,7 +27,8 @@ ABC = "abcdefghijklmnopqrs"  # SGF 的座標字母
 
 
 def sgf_of(codes):  # 落子代碼轉成競賽格式的棋譜文字
-    return "(;SZ[19]HD[0]" + "".join(f";{'BW'[c // 512]}[{ABC[(c % 512) // 19]}{ABC[(c % 512) % 19]}]" for c in codes) + ")"  # 19 路、無讓子，逐手寫出顏色與座標
+    return "(;SZ[19]HD[0]" + "".join(f";{'BW'[c // 512]}[{ABC[(c % 512) // 19]}{ABC[(c % 512) % 19]}]"  # 19 路、無讓子，逐手寫出顏色與座標
+        for c in codes) + ")"  # 逐一處理 codes 的落子碼，最後補上右括號
 
 
 def load(folder):  # 讀一個資料夾的全部分段檔
@@ -41,16 +42,21 @@ def load(folder):  # 讀一個資料夾的全部分段檔
 
 def main(argv=None):  # 命令列進入點
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])  # 說明取模組說明的第一行
-    parser.add_argument("--parts", nargs="+", required=True, help="name=dir of one rank folder's parts, e.g. 6d=/work/.../parts_6d")  # 各段位資料夾的名稱與分段檔位置
+    parser.add_argument("--parts", nargs="+", required=True,  # 各段位資料夾的名稱與分段檔位置
+        help="name=dir of one rank folder's parts, e.g. 6d=/work/.../parts_6d")  # 說明：name=dir 的寫法與範例
     parser.add_argument("--accounts", type=int, default=7500, help="per folder; with --joint: in total")  # 要選的帳號數（每個資料夾；--joint 時為總數）
     parser.add_argument("--games", type=int, default=20)  # 每個帳號取幾局
     parser.add_argument("--need", type=int, default=30)  # 帳號至少要有的合格局數
     parser.add_argument("--min-moves", type=int, default=80)  # 合格對局的最少手數
     parser.add_argument("--cap-pct", type=float, default=0.5)  # 排除局數最多的前百分之幾帳號（機器人、共用帳號）
-    parser.add_argument("--joint", action="store_true", help="count an account's games over ALL folders and choose once: an account met in two folders (its rank changed) stays one player")  # 跨資料夾合併計數、只選一次
-    parser.add_argument("--by-account", action="store_true", help="write the rows account by account (accounts in random order): any prefix of the file holds whole accounts")  # 依帳號成群寫出，檔案的任何前段都只含完整的帳號
-    parser.add_argument("--skip", nargs="*", default=[], help="select.csv files of earlier selections: their accounts and their games are left out")  # 先前的選取檔，避免重複選取
-    parser.add_argument("--deepen", action="store_true", help="choose among the accounts of --skip instead of leaving them out: MORE games of accounts that were selected before "  # 改為加深先前選過的帳號
+    parser.add_argument("--joint", action="store_true", help="count an account's games over ALL folders and choose "  # 跨資料夾合併計數、只選一次
+        "once: an account met in two folders (its rank changed) stays one player")  # 說明後半：換過段位的帳號仍算同一位玩家
+    parser.add_argument("--by-account", action="store_true", help="write the rows account by account (accounts in "  # 依帳號成群寫出，檔案的任何前段都只含完整的帳號
+        "random order): any prefix of the file holds whole accounts")  # 說明後半：帳號隨機排序，任何前段都是完整帳號
+    parser.add_argument("--skip", nargs="*", default=[],  # 先前的選取檔，避免重複選取
+        help="select.csv files of earlier selections: their accounts and their games are left out")  # 說明：這些檔的帳號與棋局都排除
+    parser.add_argument("--deepen", action="store_true", help="choose among the accounts of --skip instead of leaving "  # 改為加深先前選過的帳號
+        "them out: MORE games of accounts that were selected before "  # 說明中段：多取先前選過帳號的棋局
                                                           "(their earlier games stay left out; METHOD_NOTES 2.126)")  # 說明的後半：先前用過的棋局仍然排除
     parser.add_argument("--seed", type=int, default=0)  # 亂數種子
     parser.add_argument("--out", required=True)  # 輸出資料夾
@@ -66,7 +72,8 @@ def main(argv=None):  # 命令列進入點
             for r in csv.DictReader(fh):  # 逐列讀取
                 skip_acc.add(int(r["account"], 16))  # 記下要排除的帳號鍵（十六進位轉整數）
                 skip_games.add(r["game_key"])  # 記下要排除的棋局鍵
-    summary, n_rows = {"args": vars(args), "folders": {}, "skipped_accounts": len(skip_acc), "skipped_games": len(skip_games)}, 0  # 摘要與寫出的總局數
+    summary, n_rows = {"args": vars(args), "folders": {},  # 摘要與寫出的總局數
+        "skipped_accounts": len(skip_acc), "skipped_games": len(skip_games)}, 0  # 略過的帳號數、棋局數，以及局數計數的初值 0
     names = [x.split("=", 1)[0] for x in args.parts]  # 資料夾名稱
     dirs = dict(x.split("=", 1) for x in args.parts)  # 名稱 -> 分段檔位置
     groups = [names] if args.joint else [[n] for n in names]  # --joint 時全部資料夾一起選，否則逐一資料夾選
@@ -80,9 +87,12 @@ def main(argv=None):  # 命令列進入點
                 zz = load(dirs[n])  # 讀這個資料夾的分段檔
                 group_parts += zz  # 把這個資料夾的分段檔串接到這一組
                 zname += [n] * len(zz)  # 每個分段檔記下它所屬的資料夾名稱
-            black_accounts, white_accounts = np.concatenate([z["pb"] for z in group_parts]), np.concatenate([z["pw"] for z in group_parts])  # 黑白雙方的帳號鍵
-            ha, move_counts = np.concatenate([z["ha"] for z in group_parts]), np.concatenate([z["len"] for z in group_parts])  # 讓子數與手數
-            black_ranks, white_ranks, year = np.concatenate([z["br"] for z in group_parts]), np.concatenate([z["wr"] for z in group_parts]), np.concatenate([z["year"] for z in group_parts])  # 段位與年份（只用於摘要）
+            black_accounts, white_accounts = (np.concatenate([z["pb"] for z in group_parts]),  # 黑白雙方的帳號鍵
+                np.concatenate([z["pw"] for z in group_parts]))  # 白方帳號鍵：串接各分段檔的 pw
+            ha, move_counts = (np.concatenate([z["ha"] for z in group_parts]),  # 讓子數與手數
+                np.concatenate([z["len"] for z in group_parts]))  # 手數：串接各分段檔的 len
+            black_ranks, white_ranks, year = (np.concatenate([z["br"] for z in group_parts]),  # 段位與年份（只用於摘要）
+                np.concatenate([z["wr"] for z in group_parts]), np.concatenate([z["year"] for z in group_parts]))  # 白方段位與年份：同樣串接各分段檔
             part = np.concatenate([np.full(len(z["len"]), i) for i, z in enumerate(group_parts)])  # 每局所在的分段檔編號
             local = np.concatenate([np.arange(len(z["len"])) for z in group_parts])  # 每局在分段檔內的索引
             eligible = (ha <= 0) & (move_counts >= args.min_moves)  # 無讓子且手數足夠
@@ -138,14 +148,21 @@ def main(argv=None):  # 命令列進入點
                     csv_writer.writerow([key, f"{who:016x}", col, text])  # 寫一列
                 del held  # 釋放記憶體
             g_ = np.array(list(got.values()))  # 每個帳號拿到的局數
-            summary["folders"][name] = {"games_in_parts": int(len(eligible)), "eligible_games": int(len(idx)), "accounts_with_eligible_games": int(len(acc)), "accounts_meeting_need": int(len(pool)),  # 這組的計數：局數、合格局數、帳號數
-                                        "busiest_cut_at_games": float(cap), "accounts_chosen": int(len(chosen)), "games_written": rows, "accounts_with_8_or_more": int((g_ >= 8).sum()),  # 活躍門檻、選中帳號與寫出局數
-                                        "accounts_with_all_games": int((g_ >= args.games).sum()), "subject_rank_counts": {str(k): int(v) for k, v in zip(*np.unique(ranks, return_counts=True))},  # 拿滿的帳號數與主體段位分布
-                                        "year_counts": {str(k): int(v) for k, v in zip(*np.unique(years, return_counts=True))}}  # 年份分布
+            summary["folders"][name] = {"games_in_parts": int(len(eligible)), "eligible_games": int(len(idx)),  # 這組的計數：局數、合格局數、帳號數
+                "accounts_with_eligible_games": int(len(acc)), "accounts_meeting_need": int(len(pool)),  # 有合格局的帳號數與達到 need 的帳號數
+                                        "busiest_cut_at_games": float(cap), "accounts_chosen": int(len(chosen)),  # 活躍門檻、選中帳號與寫出局數
+                                        "games_written": rows, "accounts_with_8_or_more": int((g_ >= 8).sum()),  # 寫出的局數與有 8 局以上的帳號數
+                                        "accounts_with_all_games": int((g_ >= args.games).sum()),  # 拿滿的帳號數與主體段位分布
+                                        "subject_rank_counts": {str(k): int(v)  # 主體段位分布：段位 -> 局數
+                                            for k, v in zip(*np.unique(ranks, return_counts=True))},  # 取自 ranks 的相異值與出現次數
+                                        "year_counts": {str(k): int(v)  # 年份分布
+                                            for k, v in zip(*np.unique(years, return_counts=True))}}  # 取自 years 的相異值與出現次數，結束字典
             n_rows += rows  # 累計總局數
             s_ = summary["folders"][name]  # 這組摘要的簡寫
-            print(f"{name}: {s_['games_in_parts']} games, {s_['eligible_games']} eligible; accounts {s_['accounts_with_eligible_games']}, with >= {args.need} games (earlier selections left out) {s_['accounts_meeting_need']}; "  # 回報這組的結果
-                  f"chosen {s_['accounts_chosen']} -> {rows} games ({s_['accounts_with_all_games']} accounts with all {args.games}, {s_['accounts_with_8_or_more']} with >= 8); subject ranks {s_['subject_rank_counts']} ({time.time() - start_time:.0f} s)", flush=True)  # 回報的後半
+            print(f"{name}: {s_['games_in_parts']} games, {s_['eligible_games']} eligible; accounts "  # 回報這組的結果
+                f"{s_['accounts_with_eligible_games']}, with >= {args.need} games (earlier selections left out) {s_['accounts_meeting_need']}; "  # 訊息中段：帳號數與達到 need 局的帳號數
+                  f"chosen {s_['accounts_chosen']} -> {rows} games ({s_['accounts_with_all_games']} accounts with all {args.games}, {s_['accounts_with_8_or_more']} with >= 8); subject ranks {s_['subject_rank_counts']} ({time.time() - start_time:.0f} s)",  # 回報的後半
+                  flush=True)  # 立即輸出，結束呼叫
             del group_parts  # 釋放這組的分段檔
     summary["games_written"] = n_rows  # 寫出的總局數
     (out / "select.json").write_text(json.dumps(summary, indent=1, default=str) + "\n")  # 寫出摘要

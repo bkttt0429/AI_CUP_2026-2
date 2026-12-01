@@ -80,7 +80,8 @@ class RefModel:  # 參考玩家親和度模型
         return self.vectors(games).mean(axis=0)  # 各局向量取平均
 
     def state(self):  # 輸出可存成 JSON 的狀態
-        return {"references": len(self.players), "local": self.local.state(), "orient": self.orient.state() if self.orient else None}  # 參考玩家數與兩個區塊的狀態
+        return {"references": len(self.players), "local": self.local.state(),  # 參考玩家數與兩個區塊的狀態
+            "orient": self.orient.state() if self.orient else None}  # 方向區塊的狀態（沒有則為 None）
 
 
 def cosine_scores(question_profiles, candidate_profiles):  # 輪廓之間的餘弦相似度

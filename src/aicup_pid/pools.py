@@ -30,7 +30,8 @@ def black_games(train_dir=TRAIN_DIR):  # 列出訓練集的所有黑棋棋局
     """(player_id, rank, game_key) of every Black game of the training set, game_key 'RANK:game_id' as aicup.scoring."""
     frames = []  # 各等級的資料表
     for r in LEVELS:  # 逐等級讀檔
-        df = pd.read_csv(Path(train_dir) / f"train_{r}.csv", usecols=["player_id", "game_id", "rank", "color"], dtype=str)  # 只讀需要的欄位
+        df = pd.read_csv(Path(train_dir) / f"train_{r}.csv",  # 只讀需要的欄位
+            usecols=["player_id", "game_id", "rank", "color"], dtype=str)  # 四個欄位，全部以字串讀入
         df = df[df["color"] == "B"].copy()  # 只留執黑的棋局
         df["game_key"] = df["rank"] + ":" + df["game_id"]  # 組出棋局鍵
         frames.append(df[["player_id", "rank", "game_key"]])  # 保留三個欄位
@@ -64,7 +65,8 @@ def _player_keys(keys, order, seed, player_id):  # 依指定順序排列一位�
     return [keys[i] for i in _player_rng(seed, player_id).permutation(len(keys))]  # 以玩家的種子打散
 
 
-def make_pool(games, folds_df, folds, n_players=N_CANDIDATES, cand_games=CAND_GAMES, sizes=SIZES, seed=0, pool_id="sim", order="shuffle"):  # 從訓練集模擬一個題池
+def make_pool(games, folds_df, folds, n_players=N_CANDIDATES, cand_games=CAND_GAMES,  # 從訓練集模擬一個題池
+        sizes=SIZES, seed=0, pool_id="sim", order="shuffle"):  # 題目局數、種子、題池代號與排列方式
     """A simulated pool: (candidates: player_id, rank, game_key; questions: question_id, player_id, rank, n_games, game_keys;
     info). Up to n_players eligible players (RandomState(seed)); per player the Black games are shuffled with a seed from
     the player id, the first cand_games are the candidate's, the rest give one question per size (ascending) while games
@@ -85,13 +87,16 @@ def make_pool(games, folds_df, folds, n_players=N_CANDIDATES, cand_games=CAND_GA
         for m in sizes:  # 每種局數出一題
             if len(rest) < m:  # 剩餘棋局不夠
                 break  # 停止出題
-            q_rows.append({"question_id": f"{pool_id}_q_{len(q_rows) + 1:04d}", "player_id": p.player_id, "rank": p.rank,  # 題目 id 與擁有者
+            q_rows.append({"question_id": f"{pool_id}_q_{len(q_rows) + 1:04d}",  # 題目 id 與擁有者
+                    "player_id": p.player_id, "rank": p.rank,  # 擁有者的 player_id 與等級
                            "n_games": m, "game_keys": rest[:m]})  # 局數與棋局
             rest = rest[m:]  # 移除用掉的棋局，題目之間互不重疊
     cands = pd.DataFrame(cand_rows, columns=["player_id", "rank", "game_key"])  # 候選棋局表
     qs = pd.DataFrame(q_rows, columns=["question_id", "player_id", "rank", "n_games", "game_keys"])  # 題目表
-    info = {"folds": [int(f) for f in folds], "seed": int(seed), "eligible": int(len(elig)), "players": int(len(chosen)),  # 題池資訊：折、種子、合格與入選人數
-            "cand_games": int(cand_games), "questions": int(len(qs)), "questions_by_n": {str(m): int((qs["n_games"] == m).sum()) for m in sizes},  # 候選局數、題數與各局數的題數
+    info = {"folds": [int(f) for f in folds], "seed": int(seed),  # 題池資訊：折、種子、合格與入選人數
+        "eligible": int(len(elig)), "players": int(len(chosen)),  # 合格人數與入選人數
+            "cand_games": int(cand_games), "questions": int(len(qs)),  # 候選局數、題數與各局數的題數
+            "questions_by_n": {str(m): int((qs["n_games"] == m).sum()) for m in sizes},  # 每種局數各有幾題
             "players_by_rank": {lv: int((chosen["rank"] == lv).sum()) for lv in LEVELS}, "order": order}  # 各等級人數與切分順序
     return cands, qs, info  # 回傳三者
 
@@ -128,7 +133,8 @@ def summarise(tops, truth, n_games):  # 彙整官方分數與輔助指標
     rr = np.array([1.0 / (list(t).index(y) + 1) if y in t else 0.0 for t, y in zip(tops, truth)])  # 名次的倒數
 
     def block(mask):  # 一組題目的平均指標
-        return {"score": float(s[mask].mean()), "top1": float(top1[mask].mean()), "top5": float(hit[mask].mean()), "mrr": float(rr[mask].mean()), "n": int(mask.sum())}  # 各指標在遮罩內取平均
+        return {"score": float(s[mask].mean()), "top1": float(top1[mask].mean()),  # 各指標在遮罩內取平均
+            "top5": float(hit[mask].mean()), "mrr": float(rr[mask].mean()), "n": int(mask.sum())}  # 前五命中率、MRR 與遮罩內的題數
 
     out = block(np.ones(len(s), dtype=bool))  # 全部題目
     out["by_n"] = {str(m): block(n_games == m) for m in sorted(set(n_games.tolist()))}  # 各局數分開統計
@@ -137,7 +143,8 @@ def summarise(tops, truth, n_games):  # 彙整官方分數與輔助指標
 
 def write_submission(rows, path):  # 寫出提交檔
     """rows: [(question_id, [top_1..top_5])] in the inputs' order -> CSV with COLUMNS."""
-    table = pd.DataFrame([{"question_id": q, **{f"top_{i + 1}": p for i, p in enumerate(top)}} for q, top in rows], columns=COLUMNS)  # 組成提交表
+    table = pd.DataFrame([{"question_id": q, **{f"top_{i + 1}": p for i, p in enumerate(top)}} for q, top in rows],  # 組成提交表
+        columns=COLUMNS)  # 指定提交檔的欄位順序
     Path(path).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾
     table.to_csv(path, index=False)  # 寫出 CSV
     return table  # 回傳表格
@@ -158,7 +165,8 @@ def validate_submission(path, question_ids, pool_players, expect_rows=None):  # 
         dup = [q for q, c in counts.items() if c > 1]  # 重複的 id
         missing = [q for q in question_ids if q not in counts]  # 缺少的 id
         extra = [q for q in counts if q not in set(question_ids)]  # 多出來的 id
-        problems.append(f"question ids differ from the inputs' order: {len(dup)} duplicated, {len(missing)} missing, {len(extra)} unknown")  # 記錄問題
+        problems.append(f"question ids differ from the inputs' order: {len(dup)} duplicated, {len(missing)} missing, "  # 記錄問題
+            f"{len(extra)} unknown")  # 訊息後半：未知 id 的數量
     seen_priv = False  # 是否已出現 private 題
     for q in ids:  # 檢查 public 都在 private 之前
         if q.startswith("priv_"):  # 遇到 private 題
@@ -176,13 +184,15 @@ def validate_submission(path, question_ids, pool_players, expect_rows=None):  # 
         elif prefix in pool_players:  # 有該題池的玩家清單時
             outside = [t for t in top if t not in pool_players[prefix]]  # 不在該題池的預測
             if outside:  # 有越界的預測
-                problems.append(f"{row.question_id}: {len(outside)} predictions are not in the {prefix} pool (e.g. {outside[0]!r})")  # 記錄問題
+                problems.append(  # 記錄問題
+                    f"{row.question_id}: {len(outside)} predictions are not in the {prefix} pool (e.g. {outside[0]!r})")  # 訊息：不在該題池的預測數與一個例子
     if expect_rows is not None and len(table) != expect_rows:  # 列數不符預期
         problems.append(f"{len(table)} rows, expected {expect_rows}")  # 記錄問題
     return problems  # 回傳問題清單
 
 
-def make_pool_one_per_player(games, folds_df, folds, n_players=N_CANDIDATES, cand_games=CAND_GAMES, per_size=100, sizes=SIZES, seed=0, pool_id="sim", order="shuffle"):  # 一人一題的模擬題池
+def make_pool_one_per_player(games, folds_df, folds, n_players=N_CANDIDATES,  # 一人一題的模擬題池
+        cand_games=CAND_GAMES, per_size=100, sizes=SIZES, seed=0, pool_id="sim", order="shuffle"):  # 候選局數、每種局數題數、種子、代號與排列方式
     """Like make_pool, but every chosen player gets exactly one question (the official design: 400 questions for 400
     candidates, 100 per size). Sizes are handed out largest first, at most per_size players each, only to players with
     >= cand_games + size Black games; a player left over takes the largest size they can afford. info adds
@@ -213,11 +223,15 @@ def make_pool_one_per_player(games, folds_df, folds, n_players=N_CANDIDATES, can
         keys = _player_keys(by_player[player.player_id], order, seed, player.player_id)  # 依切分順序排列棋局
         cand_rows += [{"player_id": player.player_id, "rank": player.rank, "game_key": k} for k in keys[:cand_games]]  # 前 cand_games 局作為候選棋局
         question_size = assigned[player.player_id]  # 這位玩家的題目局數
-        q_rows.append({"question_id": f"{pool_id}_q_{len(q_rows) + 1:04d}", "player_id": player.player_id, "rank": player.rank,  # 題目 id 與擁有者
+        q_rows.append({"question_id": f"{pool_id}_q_{len(q_rows) + 1:04d}",  # 題目 id 與擁有者
+                "player_id": player.player_id, "rank": player.rank,  # 擁有者的 player_id 與等級
                        "n_games": question_size, "game_keys": keys[cand_games:cand_games + question_size]})  # 緊接在候選棋局之後的 question_size 局
     cands = pd.DataFrame(cand_rows, columns=["player_id", "rank", "game_key"])  # 候選棋局表
     qs = pd.DataFrame(q_rows, columns=["question_id", "player_id", "rank", "n_games", "game_keys"])  # 題目表
-    info = {"folds": [int(f) for f in folds], "seed": int(seed), "eligible": int(len(elig)), "players": int(len(chosen)),  # 題池資訊：折、種子、合格與入選人數
-            "cand_games": int(cand_games), "questions": int(len(qs)), "questions_by_n": {str(m): int((qs["n_games"] == m).sum()) for m in sizes},  # 候選局數、題數與各局數的題數
-            "players_by_rank": {lv: int((chosen["rank"] == lv).sum()) for lv in LEVELS}, "one_per_player": True, "per_size": int(per_size), "order": order}  # 各等級人數與一人一題的設定
+    info = {"folds": [int(f) for f in folds], "seed": int(seed),  # 題池資訊：折、種子、合格與入選人數
+        "eligible": int(len(elig)), "players": int(len(chosen)),  # 合格人數與入選人數
+            "cand_games": int(cand_games), "questions": int(len(qs)),  # 候選局數、題數與各局數的題數
+            "questions_by_n": {str(m): int((qs["n_games"] == m).sum()) for m in sizes},  # 每種局數各有幾題
+            "players_by_rank": {lv: int((chosen["rank"] == lv).sum()) for lv in LEVELS},  # 各等級人數與一人一題的設定
+            "one_per_player": True, "per_size": int(per_size), "order": order}  # 一人一題旗標、每種局數題數與排列方式
     return cands, qs, info  # 回傳三者
