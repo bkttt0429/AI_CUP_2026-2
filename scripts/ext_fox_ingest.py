@@ -112,12 +112,19 @@ def ingest(a):  # 匯入階段：壓縮檔 -> 精簡分段檔
                         continue  # 不保留這局
                     num = lambda k: int(head[k]) if head.get(k, b"").lstrip(b"-").isdigit() else -1  # noqa: E731  讀整數屬性，缺少或不是數字時為 -1
                     re_ = head.get(b"RE", b"")  # 對局結果
-                    rec["key"].append(n); rec["pb"].append(key_of(head[b"PB"])); rec["pw"].append(key_of(head[b"PW"]))  # 棋局鍵與黑白雙方的帳號鍵
-                    rec["br"].append(rank_code(head.get(b"BR", b""))); rec["wr"].append(rank_code(head.get(b"WR", b"")))  # 黑白雙方的段位
+                    rec["key"].append(n)  # 棋局鍵（這一局的流水號）
+                    rec["pb"].append(key_of(head[b"PB"]))  # 黑方的帳號鍵
+                    rec["pw"].append(key_of(head[b"PW"]))  # 白方的帳號鍵
+                    rec["br"].append(rank_code(head.get(b"BR", b"")))  # 黑方的段位代碼，沒有 BR 屬性時以空值轉換
+                    rec["wr"].append(rank_code(head.get(b"WR", b"")))  # 白方的段位代碼，沒有 WR 屬性時以空值轉換
                     rec["year"].append(int(head[b"DT"][:4]) if head.get(b"DT", b"")[:4].isdigit() else 0)  # 對局年份，不明為 0
-                    rec["ha"].append(min(num(b"HA"), 99)); rec["tm"].append(num(b"TM")); rec["tc"].append(min(num(b"TC"), 30000)); rec["tt"].append(min(num(b"TT"), 30000))  # 讓子與時間設定，截斷以放進整數型別
+                    rec["ha"].append(min(num(b"HA"), 99))  # 讓子數，上限 99 以放進小整數型別
+                    rec["tm"].append(num(b"TM"))  # 時間設定 TM，原值存入
+                    rec["tc"].append(min(num(b"TC"), 30000))  # 時間設定 TC，上限 30000 以放進整數型別
+                    rec["tt"].append(min(num(b"TT"), 30000))  # 時間設定 TT，上限 30000 以放進整數型別
                     rec["res"].append(1 if b"+R" in re_ else 2 if b"+T" in re_ else 3 if b"+" in re_ else 0)  # 認輸 / 超時 / 計點 / 其他
-                    rec["len"].append(len(mv)); rec["off"].append(off)  # 手數與在落子陣列中的起點
+                    rec["len"].append(len(mv))  # 這一局的手數
+                    rec["off"].append(off)  # 這一局在落子陣列中的起點
                     mv_all.extend(c * 512 + p for c, p in mv)  # 落子編成 uint16 代碼
                     off += len(mv)  # 下一局的起點
                 np.savez(out / f"games_{part:04d}.npz", key=np.array(rec["key"]), pb=np.array(rec["pb"], np.uint64), pw=np.array(rec["pw"], np.uint64), br=np.array(rec["br"], np.int8),  # 寫出分段檔：棋局鍵、帳號鍵、黑方段位
@@ -160,7 +167,8 @@ def overlap(a):  # 重疊閘門：只計數的比對
         hs = [h for h in hs if h is not None]  # 去掉無法比對的局
         m = sum(h in ext for h in hs)  # 與外部開局相同的局數
         res["by_file"][f.name] = {"games_with_prefix": len(hs), "matches": int(m)}  # 依檔案記錄計數
-        tot += len(hs); hit += m  # 累計
+        tot += len(hs)  # 累計有足夠開局手數、可以比對的局數
+        hit += m  # 累計與外部開局相同的局數
         print(f"{f.name}: {len(hs)} games with {a.prefix} moves, {m} with an external game of the same first {a.prefix} moves ({time.time() - t0:.0f} s)", flush=True)  # 回報這個檔的結果
     res.update(competition_games=tot, matches=int(hit))  # 總計
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)  # 建立輸出資料夾

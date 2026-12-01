@@ -62,11 +62,15 @@ def load_sup(dirs, stats=None):  # 讀入有監督逐手特徵的分段檔
             if f.endswith(".tmp.npz"):  # 寫到一半的暫存檔
                 continue  # 略過
             z = np.load(f)  # 讀入分段檔
-            keys.append(z["keys"].astype(str)); ns.append(z["n"].astype(np.int64)); ts.append(z["t"])  # 收集棋局鍵、每局手數與手數編號
+            keys.append(z["keys"].astype(str))  # 收集這個分段檔的棋局鍵（轉成字串）
+            ns.append(z["n"].astype(np.int64))  # 收集每局的手數
+            ts.append(z["t"])  # 收集每一列的手數編號
             if "zq" in z.files:  # int8 量化的分段檔
-                zs.append(z["zq"]); kinds.append("q")  # 記為量化種類
+                zs.append(z["zq"])  # 收集 int8 量化的特徵
+                kinds.append("q")  # 這個分段檔記為量化種類
             else:  # float16 的分段檔
-                zs.append(z["z"]); kinds.append("f")  # 記為浮點種類
+                zs.append(z["z"])  # 收集 float16 的特徵
+                kinds.append("f")  # 這個分段檔記為浮點種類
     if not keys:  # 一個分段檔都沒有
         raise FileNotFoundError(f"no supervised per-ply parts in {dirs}")  # 直接中止
     if stats is None and "q" in kinds:  # 量化檔需要當初寫出時的尺度

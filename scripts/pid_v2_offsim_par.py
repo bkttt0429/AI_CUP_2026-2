@@ -130,10 +130,14 @@ def main(argv=None):  # 命令列進入點
             for i, p in enumerate(players):  # 逐位候選人出題
                 h = [(k, c) for k, c in hold[p] if k not in bad]  # 可用的留出棋局
                 for j, g in enumerate(h):  # 每局各出一題 1 局題
-                    questions.append([g]); truth.append(i); primary.append(j == 0)  # 只有第一題 1 局題進擬合集
+                    questions.append([g])  # 這一局單獨成一題 1 局題
+                    truth.append(i)  # 正解是第 i 位候選人
+                    primary.append(j == 0)  # 每位候選人只有第一題 1 局題進擬合集
                 for m in (2, 3):  # 2 局題與 3 局題
                     if len(h) >= m:  # 留出棋局夠多時
-                        questions.append(h[:m]); truth.append(i); primary.append(True)  # 取前 m 局成一題，都進擬合集
+                        questions.append(h[:m])  # 取前 m 局成一題
+                        truth.append(i)  # 正解是第 i 位候選人
+                        primary.append(True)  # 2 局題與 3 局題都進擬合集
             truth, primary, n = np.array(truth), np.array(primary), np.array([len(q) for q in questions])  # 轉成陣列；n 是題目局數
             S = v2.components(ref, questions, moves, sgfs, doc["cfg"], store, emb, which=[c for c in comps if c != "seq"])  # 逐手以外的各成分
             Z = {c: standardise(S[c]) for c in S}  # 逐列標準化
@@ -200,7 +204,8 @@ def main(argv=None):  # 命令列進入點
                 for r in rs:  # 每個切分
                     te = np.flatnonzero(H[r["truth"]] != side)  # 計分用：另一半候選人的全部題目
                     d_all.append(per_question(f2.scores([M[te] for M in mats(r, t)]), r["truth"][te]) - sc[(id(r), t)][te])  # 校正權重減文件權重的逐題差
-                    n_all.append(r["n"][te]); cl_all.append(r["truth"][te])  # 局數與候選人（群集）
+                    n_all.append(r["n"][te])  # 收集計分題目的局數
+                    cl_all.append(r["truth"][te])  # 收集計分題目的正解候選人，當作群集
             d, n, cl = np.concatenate(d_all), np.concatenate(n_all), np.concatenate(cl_all)  # 合併兩個方向
             b = boot_mix(d, n, cl, a.boot, rng)  # 對候選人做 bootstrap
             b["by_n"] = {str(m): float(d[n == m].mean()) for m in SIZES}  # 各局數的平均差

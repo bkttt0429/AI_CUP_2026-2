@@ -158,9 +158,11 @@ def main():  # 驅動程式本體
         if active:  # 還有事要做
             idle_since = now  # 重設閒置起點
         if stopping and not count["running"]:  # 要求停止且已沒有執行中的步驟
-            log("STOP: the running steps have ended"); break  # 回報後離開主迴圈
+            log("STOP: the running steps have ended")  # 回報執行中的步驟都已結束
+            break  # 離開主迴圈
         if a.idle_exit > 0 and not active and now - idle_since > a.idle_exit * 60:  # 閒置超過時限
-            log(f"nothing running or waiting for {a.idle_exit:g} min: the driver ends"); break  # 回報後離開主迴圈（工作隨之結束，不佔住節點）
+            log(f"nothing running or waiting for {a.idle_exit:g} min: the driver ends")  # 回報閒置已超過設定的分鐘數
+            break  # 離開主迴圈，工作隨之結束，不佔住節點
         time.sleep(a.poll)  # 等待下一輪
     notdone = [n for n, t in T.items() if t["status"] != "done"]  # 沒有完成的任務
     log("not done: " + (" ".join(notdone) or "-"))  # 回報

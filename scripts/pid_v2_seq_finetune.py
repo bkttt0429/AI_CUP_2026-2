@@ -150,7 +150,8 @@ def finetune(net, A, owner, steps_out, save, lr, p_ep, m_ep, seed, log, horizon=
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)  # 梯度裁剪
         opt.step()  # 更新權重
         sched.step()  # 更新學習率
-        tl += float(loss.detach()); ta += float((logits.argmax(1) == tgt).float().mean())  # 累計損失與情節內的 top-1
+        tl += float(loss.detach())  # 累計這一步的損失
+        ta += float((logits.argmax(1) == tgt).float().mean())  # 累計情節內的 top-1 命中率
         if (step + 1) % 50 == 0:  # 每 50 步回報一次
             log(f"  step {step + 1}/{last}: loss {tl / 50:.4f}, episode top-1 {ta / 50:.3f} of {p_ep}, {(time.time() - t0) / (step + 1):.2f} s/step")  # 印出平均損失、正確率與速度
             tl = ta = 0.0  # 累計歸零

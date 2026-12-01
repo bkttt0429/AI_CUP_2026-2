@@ -157,7 +157,8 @@ def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None, share
         LEN, SUBJ, keys, pids, a = alloc("LEN", (NA,), np.int16), alloc("SUBJ", (NA,), np.int8), [], [], 0  # 手數、主體顏色、鍵與玩家清單、寫入位置
         for x in _windows(pool, M.read_part, files, 12):  # 依序讀已存分段檔，最多 12 個同時等待
             b = a + len(x[0])  # 這個分段檔的結束位置
-            keys.append(x[0]); pids.append(x[1])  # 記下棋局鍵與玩家
+            keys.append(x[0])  # 記下這一局的棋局鍵
+            pids.append(x[1])  # 記下這一局的玩家
             GL[a:b], POS[a:b], MOV[a:b], LEN[a:b], SUBJ[a:b] = x[2], x[3], x[4], x[5], x[6]  # 直接寫進預先配置的陣列
             a = b  # 前進寫入位置
         assert a == n_old, (a, n_old)  # 已存分段檔的局數須與計數一致
@@ -203,7 +204,9 @@ def load_games(smoke, log, all_folds=False, ext_ply=None, ext_select=None, share
     if share is not None:  # 由本行程建立共享陣列時
         for arr in (GL, POS, MOV, LEN, SUBJ):  # 每個映射陣列
             arr.flush()  # 寫回共享檔案
-        np.save(share / "key.npy", key); np.save(share / "pid.npy", pid); np.save(share / "fold.npy", fold)  # 小陣列另存，供同一工作的其他網路讀取
+        np.save(share / "key.npy", key)  # 棋局鍵另存成小檔，供同一工作的其他網路讀取
+        np.save(share / "pid.npy", pid)  # 玩家陣列另存成小檔
+        np.save(share / "fold.npy", fold)  # 折的陣列另存成小檔
         (share / "DONE").write_text("ok\n")  # 標記已準備完成
         log(f"arrays shared in {share}")  # 記錄共享位置
     sup_idx, SUPD = np.full(N, -1, np.int32), None  # 預設沒有有監督特徵
@@ -532,7 +535,10 @@ def main(argv=None):  # 訓練一個網路
     state_file, start, hist = out / f"state_{name}.pt", 0, []  # 續跑檔、起始步與評估歷程
     if state_file.exists():  # 有續跑檔就接著訓練
         st = torch.load(state_file, map_location=dev, weights_only=False)  # 讀入續跑狀態
-        net.load_state_dict(st["net"]); ema.load_state_dict(st["ema"]); opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"])  # 還原網路、EMA、最佳化器與排程
+        net.load_state_dict(st["net"])  # 還原網路的權重
+        ema.load_state_dict(st["ema"])  # 還原 EMA 副本的權重
+        opt.load_state_dict(st["opt"])  # 還原最佳化器的狀態
+        sched.load_state_dict(st["sched"])  # 還原學習率排程的狀態
         start, hist = st["step"], st["hist"]  # 還原步數與歷程
         rng = np.random.default_rng(990 + v + 1000 * a.seed + 7 * start)  # 續跑時改用依起始步而定的亂數序列
         log(f"resumed at step {start}")  # 記錄續跑點
@@ -752,15 +758,18 @@ def fork_networks(argv, main):  # 一個工作內多個網路共用一份棋局�
             try:  # 任何例外都轉成結束碼
                 os.environ["CUDA_VISIBLE_DEVICES"] = gpu  # 在 CUDA 啟動前指定 GPU
                 fd = os.open(logfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)  # 開啟自己的紀錄檔
-                os.dup2(fd, 1); os.dup2(fd, 2)  # 標準輸出與標準錯誤導向紀錄檔
-                sys.stdout = os.fdopen(1, "w", buffering=1); sys.stderr = os.fdopen(2, "w", buffering=1)  # 改為逐行緩衝
+                os.dup2(fd, 1)  # 標準輸出導向這個訓練行程的紀錄檔
+                os.dup2(fd, 2)  # 標準錯誤也導向同一個紀錄檔
+                sys.stdout = os.fdopen(1, "w", buffering=1)  # 標準輸出改為逐行緩衝，訊息即時寫進紀錄檔
+                sys.stderr = os.fdopen(2, "w", buffering=1)  # 標準錯誤改為逐行緩衝
                 PRELOADED = G  # 讓 main 沿用已讀好的棋局
                 rc = main(rest + data)  # 執行一般的訓練
             except BaseException:  # noqa: BLE001  連 SystemExit 也攔下
                 import traceback  # 印出錯誤堆疊
                 traceback.print_exc()  # 寫進紀錄檔
                 rc = 1  # 以失敗結束
-            sys.stdout.flush(); sys.stderr.flush()  # 結束前清空緩衝
+            sys.stdout.flush()  # 結束前清空標準輸出的緩衝
+            sys.stderr.flush()  # 結束前清空標準錯誤的緩衝
             os._exit(int(rc or 0))  # 直接結束子行程，不執行繼承來的清理
         pids[pid] = logfile  # 記下子行程
         log(f"trainer {pid} on GPU {gpu}: {' '.join(rest)} -> {logfile}")  # 記錄啟動的訓練行程

@@ -64,7 +64,8 @@ def main(argv=None):  # 命令列進入點
     for f in a.skip:  # 逐一讀先前的選取檔
         with open(f, newline="") as fh:  # 開啟選取檔
             for r in csv.DictReader(fh):  # 逐列讀取
-                skip_acc.add(int(r["account"], 16)); skip_games.add(r["game_key"])  # 記下帳號鍵與棋局鍵
+                skip_acc.add(int(r["account"], 16))  # 記下要排除的帳號鍵（十六進位轉整數）
+                skip_games.add(r["game_key"])  # 記下要排除的棋局鍵
     summary, n_rows = {"args": vars(a), "folders": {}, "skipped_accounts": len(skip_acc), "skipped_games": len(skip_games)}, 0  # 摘要與寫出的總局數
     names = [x.split("=", 1)[0] for x in a.parts]  # 資料夾名稱
     dirs = dict(x.split("=", 1) for x in a.parts)  # 名稱 -> 分段檔位置
@@ -77,7 +78,8 @@ def main(argv=None):  # 命令列進入點
             Z, zname = [], []  # 分段檔與各分段檔所屬的資料夾
             for n in grp:  # 讀入這組的每個資料夾
                 zz = load(dirs[n])  # 讀這個資料夾的分段檔
-                Z += zz; zname += [n] * len(zz)  # 串接並記下資料夾名稱
+                Z += zz  # 把這個資料夾的分段檔串接到這一組
+                zname += [n] * len(zz)  # 每個分段檔記下它所屬的資料夾名稱
             pb, pw = np.concatenate([z["pb"] for z in Z]), np.concatenate([z["pw"] for z in Z])  # 黑白雙方的帳號鍵
             ha, ln = np.concatenate([z["ha"] for z in Z]), np.concatenate([z["len"] for z in Z])  # 讓子數與手數
             br, wr, year = np.concatenate([z["br"] for z in Z]), np.concatenate([z["wr"] for z in Z]), np.concatenate([z["year"] for z in Z])  # 段位與年份（只用於摘要）
@@ -127,7 +129,8 @@ def main(argv=None):  # 命令列進入點
                 else:  # 依抽到的順序寫出
                     w.writerow([key, f"{who:016x}", "BW"[side], text])  # 直接寫一列
                 rows += 1  # 寫出的局數
-                ranks.append(int(br[g] if side == 0 else wr[g])); years.append(int(year[g]))  # 記下主體段位與年份
+                ranks.append(int(br[g] if side == 0 else wr[g]))  # 記下主體方的段位（黑方取 BR、白方取 WR）
+                years.append(int(year[g]))  # 記下這一局的對局年份
             if held:  # 有暫存的列
                 order = {int(k): i for i, k in enumerate(rng.permutation(chosen))}  # 帳號的隨機順序
                 held.sort(key=lambda r: order[r[0]])  # 依帳號排序，同一帳號的列相鄰

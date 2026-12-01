@@ -92,7 +92,8 @@ def wrap(net, cfg):  # 為網路加上視窗編碼器（W2 變體）
             self.conv = nn.Sequential(nn.Conv2d(16, 48, 3, padding=1), nn.GELU(), nn.Conv2d(48, ch, 3, padding=1, stride=2), nn.GELU(),  # 三層卷積，第二層解析度減半
                                       nn.Conv2d(ch, ch, 3, padding=1), nn.GELU())  # 第三層卷積
             self.out = nn.Linear(2 * ch, D)  # 中心格與全視窗平均接起來，投影到網路寬度
-            nn.init.zeros_(self.out.weight); nn.init.zeros_(self.out.bias)  # 輸出層從零開始，起點等於原網路
+            nn.init.zeros_(self.out.weight)  # 輸出層的權重從零開始，起點等於原網路
+            nn.init.zeros_(self.out.bias)  # 輸出層的偏差也從零開始
 
         def forward(self, cells, ages, flat, B, T):  # 編碼一種視窗
             x = self.emb(cells.reshape(B * T, -1)[flat])  # 只編碼有效的手
@@ -141,7 +142,11 @@ def selftest():  # 自我檢查
     import pid_win  # 對照用的原視窗
     rng = np.random.default_rng(0)  # 固定種子
     B, T, size = 6, 90, 9  # 6 局、90 手、9 x 9 視窗
-    pos = rng.integers(0, 361, (B, T)); pos[0, 5] = 361; pos[1, 60:] = 362; pos[2, 7] = pos[2, 3]; pos[3, 10] = 362  # 一手 pass、補齊、同一點下兩次、一手隱藏
+    pos = rng.integers(0, 361, (B, T))  # 隨機落點：每局每手一個 0 到 360 的點
+    pos[0, 5] = 361  # 第 0 局第 5 手改成 pass
+    pos[1, 60:] = 362  # 第 1 局第 60 手起改成補齊
+    pos[2, 7] = pos[2, 3]  # 第 2 局第 7 手下在第 3 手的同一點
+    pos[3, 10] = 362  # 第 3 局第 10 手設為隱藏的手
     mov = np.tile(np.arange(T) % 2, (B, 1))  # 黑白交替
     tp, tm = torch.as_tensor(pos), torch.as_tensor(mov)  # 轉成張量
     cells, ok, ages, pcells, pages, pok = [x.numpy() for x in windows2(tp, tm, size, True, True)]  # 兩個變體都開
@@ -157,7 +162,8 @@ def selftest():  # 自我檢查
     bad = {"cells": 0, "ages": 0, "pcells": 0, "pages": 0, "pok": 0}  # 各項不一致的數量
     n = 0  # 比對過的格數
     for b in range(B):  # 每一局
-        board = np.zeros((19, 19), int); when = np.zeros((19, 19), int)  # 各點的顏色＋1 與落子手數
+        board = np.zeros((19, 19), int)  # 各點的顏色加 1，0 表示空點
+        when = np.zeros((19, 19), int)  # 各點最後落子的手數，從 1 起算
         for t in range(T):  # 每一手
             has = pos[b, t] < 361  # 這手有落點
             hasp = has and t > 0 and pos[b, t - 1] < 361  # 這手與上一手都有落點
@@ -183,7 +189,8 @@ def selftest():  # 自我檢查
                         n += 1  # 計數
             if has:  # 有落點才落子
                 y, x = divmod(int(pos[b, t]), 19)  # 落點座標
-                board[y, x] = mov[b, t] + 1; when[y, x] = t + 1  # 落子（不提子）
+                board[y, x] = mov[b, t] + 1  # 落子：記下該點的顏色加 1（不提子）
+                when[y, x] = t + 1  # 記下這一點落子的手數
     print(f"windows2 against a plain replay: differing {bad} of {n} cells; against pid_win.windows: {same} differences; "  # 回報與單純重播、原視窗的差異
           f"age buckets seen {sorted(set(ages.reshape(-1).tolist()))}")  # 以及出現過的年齡分段
     return 0 if same == 0 and not any(bad.values()) else 1  # 全部一致時回傳 0

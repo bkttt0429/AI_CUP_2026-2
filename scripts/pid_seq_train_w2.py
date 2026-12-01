@@ -327,7 +327,10 @@ def main(argv=None):  # 訓練一個序列網路
     state_file, start, hist = out / f"state_{name}.pt", 0, []  # 續跑檔、起始步數與評估歷程
     if state_file.exists():  # 有續跑檔時
         st = torch.load(state_file, map_location=dev, weights_only=False)  # 讀取續跑狀態
-        net.load_state_dict(st["net"]); ema.load_state_dict(st["ema"]); opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"])  # 還原網路、EMA、最佳化器與排程
+        net.load_state_dict(st["net"])  # 還原網路的權重
+        ema.load_state_dict(st["ema"])  # 還原 EMA 副本的權重
+        opt.load_state_dict(st["opt"])  # 還原最佳化器的狀態
+        sched.load_state_dict(st["sched"])  # 還原學習率排程的狀態
         start, hist = st["step"], st["hist"]  # 還原步數與歷程
         rng = np.random.default_rng(990 + v + 1000 * a.seed + 7 * start)  # 續跑時換一個依步數而定的亂數種子
         log(f"resumed at step {start}")  # 回報續跑
