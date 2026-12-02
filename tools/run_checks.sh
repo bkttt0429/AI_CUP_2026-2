@@ -31,7 +31,7 @@ if [ -z "$PY" ]; then  # 完全找不到 Python
 fi  # 結束判斷
 echo "使用 $PY（$("$PY" -V 2>&1)）"  # 印出實際使用的直譯器
 
-step "規則檢查：中文註解、重複函式、封存區、文件規則"  # 第一項檢查
+step "規則檢查：中文註解、行長與函式長度、重複函式、封存區、文件規則"  # 第一項檢查
 "$PY" -I tools/check_code_rules.py "$MODE" || fail=1  # 違規時記為失敗
 
 step "ruff"  # 第二項檢查

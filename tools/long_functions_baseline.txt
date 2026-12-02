@@ -1,0 +1,8 @@
+# 既有的過長函式（AGENTS.md 第 6 節）：檔案<TAB>限定名稱<TAB>行數上限；這些函式不可再變長
+# 只會變小：--write-baseline 只調低上限、刪掉已不超過的函式，不會加入新的長函式
+scripts/pid_queue_drive.py	main	118
+scripts/pid_seq_train_w.py	load_games	133
+scripts/pid_seq_train_w.py	train	355
+scripts/pid_trunk_extract.py	main	109
+scripts/pid_v2_offsim_par.py	main	104
+scripts/predict_pid_v2.py	predict_pool	105
