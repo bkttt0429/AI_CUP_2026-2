@@ -158,7 +158,7 @@ cd AI_CUP_2026-1
 python -I -m pytest -q ../AI_CUP_2026-2/tests
 ```
 
-規則檢查（中文註解、重複函式、封存區、文件規則、ruff、pytest；見 [AGENTS.md](AGENTS.md) 第 7 節）：在本儲存庫根目錄執行 `bash tools/run_checks.sh --all`，或從 AI_CUP_2026-1 的根目錄執行 `bash ../AI_CUP_2026-2/tools/run_checks.sh --all`。兩個儲存庫各有一份 `tools/run_checks.sh`，各自只檢查所在的儲存庫。
+規則檢查（中文註解、行長與函式長度、重複函式、封存區、文件規則、ruff、pytest；見 [AGENTS.md](AGENTS.md) 第 7 節）：在本儲存庫根目錄執行 `bash tools/run_checks.sh --all`，或從 AI_CUP_2026-1 的根目錄執行 `bash ../AI_CUP_2026-2/tools/run_checks.sh --all`。兩個儲存庫各有一份 `tools/run_checks.sh`，各自只檢查所在的儲存庫。
 
 ## 8. 外部資源
 

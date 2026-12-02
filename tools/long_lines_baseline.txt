@@ -1,0 +1,296 @@
+# 既有的過長程式行（AGENTS.md 第 6 節）：檔案<TAB>程式文字的雜湊<TAB>開頭預覽；同樣內容出現幾次就列幾次
+# 只會變小：--write-baseline 只刪掉已修好的行，不會加入新的長行
+scripts/ext_fox_ingest.py	318146f35ddeb537	Every SGF is unpacked to the node's RAM disk, read as data (
+scripts/ext_fox_ingest.py	4fc04aeb9a3541fd	what the competition's own records hold - board size, handic
+scripts/ext_fox_ingest.py	5c92dcb342106501	and grouping: the two ACCOUNT KEYS (a salted hash of PB / PW
+scripts/ext_fox_ingest.py	8286e8e7c510de93	"""External game records for the identity metric (METHOD_NOT
+scripts/ext_fox_ingest.py	a007da4377bddd8e	moves as an external game, up to the eight board symmetries.
+scripts/ext_fox_ingest.py	fedf116a893b3243	"""uint64 of the first prefix_len moves, the smallest over t
+scripts/ext_fox_match_probe.py	07399acd74231e54	the prefix) and whether the whole record is the same, the ex
+scripts/ext_fox_match_probe.py	0c3655afdd90d08b	which rank file and which external folder, both lengths, how
+scripts/ext_fox_match_probe.py	9a65be32cf4ae1cc	"""What a hit of the overlap gate is (METHOD_NOTES 2.50): fo
+scripts/ext_fox_match_probe.py	d8177dca14942327	never read) whose first --prefix moves equal an external gam
+scripts/ext_fox_select.py	485a403eeda6a91c	f"{s_['accounts_with_eligible_games']}, with >= {args.need} 
+scripts/ext_fox_select.py	786bb75aaaa70e38	f"chosen {s_['accounts_chosen']} -> {rows} games ({s_['accou
+scripts/ext_fox_select.py	d92ba4a1fb8a2369	accounts         at least --need eligible games in the folde
+scripts/ext_fox_select.py	ee4ab435227ddf64	Input: the compact parts of scripts/ext_fox_ingest.py (one d
+scripts/pid_build_doc_names.py	1876523f56665b07	As data/day_scripts/build_v2h.py for families of my official
+scripts/pid_build_doc_names.py	7074db62a0dd88b1	ckpt_-1_<family>s<k>e.pt) instead of the members that have a
+scripts/pid_build_doc_names.py	767dc95747b90672	`seq_official` (scripts/pid_v2_offsim_par.py, experiments/pi
+scripts/pid_cv.py	127b017bfff6b01e	python -I scripts/pid_cv.py --pools 1,2 3,4 --out results/pi
+scripts/pid_cv.py	e1191db049437fbc	and their fusion give Top-5 lists. The fusion weights for a 
+scripts/pid_diff_files.py	34cca0f756b31164	five answers differ in any place. Also the first 12 hex digi
+scripts/pid_diff_files.py	7eefe36e14f31ed6	"""How two submission files differ, per pool (the prefix of 
+scripts/pid_embed_cv.py	79742061e85b64a5	"""({player: [G, 256]}, {player: [G, 256] augmented, plain w
+scripts/pid_embed_cv.py	941ad6891921caa7	"""Line B8: the learnt player embedding (aicup_pid.embed) on
+scripts/pid_embed_cv.py	cb0919e5eea0be73	--store. For each pool the embedding is trained on the OTHER
+scripts/pid_embed_cv.py	d6465886a1c5ee8f	1-4 + the old official pools for the new official files; --f
+scripts/pid_embed_cv.py	e0584decec4adacc	"""{'old:<player_id>': [G, 256]} of the old official candida
+scripts/pid_embed_cv.py	ed5592bded84fc2c	--old-official data/tests --old-store data/trunk/official --
+scripts/pid_ext_ply_extract.py	32ad8fa99eb6e2cf	"networks reading the supervised features alone (--sup-only)
+scripts/pid_ext_ply_extract.py	3b6c6b9524f7ac6b	sbatch --gres=gpu:8 -c 96 ... bash scripts/nano4/shards.sh 8
+scripts/pid_ext_ply_extract.py	88bd95eed933ab8e	of the rank session's M90 parts (AI_CUP_2026-1 scripts/m_ser
+scripts/pid_ext_ply_extract.py	f45af1e7496ac5cc	"""Per-ply trunk vectors of the external games chosen by scr
+scripts/pid_fold0_keys.py	06692b6f11c34e72	"""Game keys of every training game of the players of FOLD 0
+scripts/pid_fullrows_keys.py	10858848cb5a3250	"""Game keys of every training game of the players of folds 
+scripts/pid_fullrows_keys.py	3a9c44222206ce86	(METHOD_NOTES 2.75). Keys that already have a row in the giv
+scripts/pid_pol_extract.py	06ca4e24108f8091	would produce there is known: e = sum over points of policy(
+scripts/pid_pol_extract.py	62b333ddf0bc9a30	pold [C] (std of x - e), pols [36] (surprisal / rank / entro
+scripts/pid_pol_extract.py	64a4873b1b60ad69	z = the EXISTING supervised projection (--proj: mu, sd, W ov
+scripts/pid_pol_extract.py	7c88892fc319de4d	point). Most of the variation of the played-point vector com
+scripts/pid_pol_extract.py	7e55b79ccf65ac2d	Every feature so far describes the position (board-pooled tr
+scripts/pid_pol_extract.py	80a3ece41d225aaa	plays contact moves. The same forward pass also gives the ne
+scripts/pid_pol_extract.py	936b7cfbbdf53345	f"{done_games / (time.time() - start_time):.1f} games/s, pla
+scripts/pid_pol_extract.py	a845a4adf4e59bef	<out>/rows/pol_s<shard>_p<k>.npz   per game: keys, n_target,
+scripts/pid_pol_extract.py	f8c5fe192f8ea225	<out>/ply_fc/...                   z = [the existing supervi
+scripts/pid_queue_drive.py	30ce0cea435b3362	Every task is ONE srun step on ONE free node (8 GPUs, 96 cor
+scripts/pid_queue_drive.py	57008a3be60e5674	sbatch -p 128gpus -N <nodes> --time=<limit> ../AI_CUP_2026-2
+scripts/pid_queue_drive.py	7b4ed9ae97863c56	"""METHOD_NOTES 2.193: a task-queue driver for a multi-node 
+scripts/pid_ref_cv.py	5185fbb37cad0a1f	Pools from one fold pair (make_pool, seed 0); reference play
+scripts/pid_ref_cv.py	b20d7011145c58e7	python -I scripts/pid_ref_cv.py --pools 1,2 3,4 --workers 12
+scripts/pid_seq_train_w.py	0331c0c6bafff79a	"the 128 input dimensions (its own subset, from --seed): the
+scripts/pid_seq_train_w.py	05cd74b47ea0d1cf	--mask                ply masking in training: per game a sh
+scripts/pid_seq_train_w.py	0885062e168aac47	"""依命令列參數訓練一個序列網路並寫出檢查點，回傳結束碼 0。三支訓練程式的 main 都轉呼叫這裡：argv 是命令
+scripts/pid_seq_train_w.py	0e8c2ae349ec4065	"square root, instead of uniformly; the external accounts st
+scripts/pid_seq_train_w.py	1410ca7408ac074c	f"{'' if args.ext_share is None else f', {n_ext} of every ep
+scripts/pid_seq_train_w.py	1855a555ca6959fe	"every step each game is told apart from every player's cent
+scripts/pid_seq_train_w.py	243d13b56ca7eda3	"K drawn in 20 .. --drop-open-max): the network must also te
+scripts/pid_seq_train_w.py	3270ad62f4fb21d0	--all-folds           fold 0 is read and trained on as well:
+scripts/pid_seq_train_w.py	34dd95513415595b	f"{players_per_ep}, scale {float(logit_scale.detach()):.1f},
+scripts/pid_seq_train_w.py	3f0dfdff8b441d54	simulation can score such a network). Held-out own games (re
+scripts/pid_seq_train_w.py	4202ba435ac2463c	"for the games of later episodes, so the most similar player
+scripts/pid_seq_train_w.py	4ab59ac3a234e5aa	objective are the rank session's M90 (AI_CUP_2026-1 scripts/
+scripts/pid_seq_train_w.py	5a396941c5876f96	A trainer sets its GPU before CUDA starts and writes to its 
+scripts/pid_seq_train_w.py	67ebd9f90fa2b592	"""回傳把有監督特徵寫進指定維度（--sup-dims）後的批次輸入；沒有這個選項時原樣回傳。games、args、d
+scripts/pid_seq_train_w.py	70c707d1106c2584	"""從族群 pop 的某一等級（--rank-ep band 時含相鄰等級）不重複抽 n_draw 位玩家，人數不足時
+scripts/pid_seq_train_w.py	7d06ce194ee001ac	"""The batch's input with the supervised features in their d
+scripts/pid_seq_train_w.py	81394abe59d63045	"(a measurement of what one more fold of competition players
+scripts/pid_seq_train_w.py	8488f5c5bfa316ab	"""棋局只讀一次放進匿名共享記憶體，再依 spec 檔的每一行 fork 一個訓練行程並呼叫 main（由呼叫端傳入各
+scripts/pid_seq_train_w.py	880ec7bfeb53afd8	vectors are kept): the network cannot tie a player to absolu
+scripts/pid_seq_train_w.py	8bc272b56557c42e	"""n_draw players of one level (or band) of a population; wi
+scripts/pid_seq_train_w.py	8dfbd912a927f837	the model and the part readers). M90's accuracy on unseen pl
+scripts/pid_seq_train_w.py	95392c18eb009380	"""The parts in order, at most max_waiting of them waiting i
+scripts/pid_seq_train_w.py	9d327b366f7d74d0	f"{', entries from the EMA network' if args.bank_ema else ''
+scripts/pid_seq_train_w.py	9ec7a4b0055232ee	"its external accounts from one rank folder; classes and fol
+scripts/pid_seq_train_w.py	a203ba7f20ba371b	"each joined by its nearest competition players by the proto
+scripts/pid_seq_train_w.py	a758e572af218514	into the big arrays and the waiting parts piled up: the proc
+scripts/pid_seq_train_w.py	b137c650aeadd617	"checkpoint so that the pool fine-tune reads the matching po
+scripts/pid_seq_train_w.py	b1ab9c5e27ff4624	"evaluation always reads whole games (METHOD_NOTES 2.66; the
+scripts/pid_seq_train_w.py	b901714ce119992c	--steps / --horizon   steps trained / the step where the cos
+scripts/pid_seq_train_w.py	b9ceaf9c8b6f867d	select.csv of scripts/ext_fox_select.py (game_key -> account
+scripts/pid_seq_train_w.py	c7812a7200fede2c	"window around every ply's point as one more input, read by 
+scripts/pid_seq_train_w.py	db0c0f08693161d6	f"games of fold 0: {int((fold == 0).sum())}, {'TRAINED ON (-
+scripts/pid_seq_train_w.py	eb37d15fdab35fb7	--ext-ply / --ext-select   external players (METHOD_NOTES 2.
+scripts/pid_seq_train_w.py	f76f179dda333410	overcommit, and a pool forked from a large parent exhausted 
+scripts/pid_seq_train_w.py	fc5cb806c9555627	"""M90's training games as padded arrays (m88_seqid.load_gam
+scripts/pid_seq_train_w2.py	05cd74b47ea0d1cf	--mask                ply masking in training: per game a sh
+scripts/pid_seq_train_w2.py	3270ad62f4fb21d0	--all-folds           fold 0 is read and trained on as well:
+scripts/pid_seq_train_w2.py	3f0dfdff8b441d54	simulation can score such a network). Held-out own games (re
+scripts/pid_seq_train_w2.py	4ab59ac3a234e5aa	objective are the rank session's M90 (AI_CUP_2026-1 scripts/
+scripts/pid_seq_train_w2.py	5a396941c5876f96	A trainer sets its GPU before CUDA starts and writes to its 
+scripts/pid_seq_train_w2.py	880ec7bfeb53afd8	vectors are kept): the network cannot tie a player to absolu
+scripts/pid_seq_train_w2.py	8dfbd912a927f837	the model and the part readers). M90's accuracy on unseen pl
+scripts/pid_seq_train_w2.py	b901714ce119992c	--steps / --horizon   steps trained / the step where the cos
+scripts/pid_seq_train_w2.py	b9ceaf9c8b6f867d	select.csv of scripts/ext_fox_select.py (game_key -> account
+scripts/pid_seq_train_w2.py	eb37d15fdab35fb7	--ext-ply / --ext-select   external players (METHOD_NOTES 2.
+scripts/pid_seq_train_w3.py	05cd74b47ea0d1cf	--mask                ply masking in training: per game a sh
+scripts/pid_seq_train_w3.py	3270ad62f4fb21d0	--all-folds           fold 0 is read and trained on as well:
+scripts/pid_seq_train_w3.py	3f0dfdff8b441d54	simulation can score such a network). Held-out own games (re
+scripts/pid_seq_train_w3.py	4ab59ac3a234e5aa	objective are the rank session's M90 (AI_CUP_2026-1 scripts/
+scripts/pid_seq_train_w3.py	5a396941c5876f96	A trainer sets its GPU before CUDA starts and writes to its 
+scripts/pid_seq_train_w3.py	880ec7bfeb53afd8	vectors are kept): the network cannot tie a player to absolu
+scripts/pid_seq_train_w3.py	8dfbd912a927f837	the model and the part readers). M90's accuracy on unseen pl
+scripts/pid_seq_train_w3.py	b901714ce119992c	--steps / --horizon   steps trained / the step where the cos
+scripts/pid_seq_train_w3.py	b9ceaf9c8b6f867d	select.csv of scripts/ext_fox_select.py (game_key -> account
+scripts/pid_seq_train_w3.py	eb37d15fdab35fb7	--ext-ply / --ext-select   external players (METHOD_NOTES 2.
+scripts/pid_sup.py	631b1e7d6ba230c8	"""fit for any stack of per-game mean blocks: X [G, d] (e.g.
+scripts/pid_sup.py	804deee6d29e6469	2.102). Returns mu [d], sd [d], W [d, n_components], ratios 
+scripts/pid_sup.py	85c09d9156a6ed10	`stats` (npz with mean, sd per dimension) the float parts ar
+scripts/pid_sup.py	8cb64704a40c1ae7	dimensions dims = (d0, d1), scaled so that the network's own
+scripts/pid_sup.py	9d607aec0fc6bd7f	"""(index {key: (start, n)}, t [N] int16 ply numbers, Z [N, 
+scripts/pid_sup.py	bebe1183b23aca61	Returns mu [2C], sd [2C], W [2C, n_components]: feature = ((
+scripts/pid_sup.py	e4e868c996919297	Parts hold `z` (float16, unstandardised) or `zq` (int8: the 
+scripts/pid_sup.py	ef95a1db92e4f278	"""trunk_batch [B, T, 128] and sup_features [B, T, K] (torch
+scripts/pid_sup_fit.py	0bb052e367403641	--blocks g x e   the projection over [pooled, played-point, 
+scripts/pid_sup_fit.py	155301cd9bd793db	rows of scripts/pid_pol_extract.py, which hold `pole` next t
+scripts/pid_sup_fit.py	51c8643e300ab8e3	statistics (scripts/pid_trunk_extract.py --full) of the trai
+scripts/pid_sup_fit.py	a698b3b1a1a3d5ef	"""The supervised projection of the trunk vectors for probe 
+scripts/pid_sup_ply_extract.py	2869ebde44425099	played-point vectors at the SUBJECT's plies (replay of scrip
+scripts/pid_sup_ply_extract.py	3aad6fefbc2369cf	scripts/pid_sup_fit.py instead of the random one. Parts <out
+scripts/pid_sup_ply_extract.py	40438e0722911202	--select: the external games of the selections of scripts/ex
+scripts/pid_sup_ply_extract.py	9fd29296c1d42746	selection's colour; a record the replay cannot follow is sto
+scripts/pid_sup_ply_extract.py	c3b565e2dd1551be	"""pid_trunk.replay_target for an external record: one the r
+scripts/pid_trunk_extract.py	179ac7e12872c4da	s [n_positions, 5]  the played move's surprisal (-log p, pas
+scripts/pid_trunk_extract.py	1bd39b6875fc1f26	gives the trunk and the policy (channel 0, the side to move,
+scripts/pid_trunk_extract.py	368069d3bdc9520c	"""full_vectors plus what the network itself EXPECTED at eve
+scripts/pid_trunk_extract.py	3d08d82225114b62	e [n_positions, n_channels]  policy-weighted mean of the tru
+scripts/pid_trunk_extract.py	40d4feab8b35df39	"""[n_positions, C] float32 board-pooled and played-point tr
+scripts/pid_trunk_extract.py	4e203e53dff14c3b	g [n_positions, n_channels]  board-pooled trunk vector      
+scripts/pid_trunk_extract.py	5370d84284a90fdd	python -I ../BK_AICUP_2026-2/scripts/pid_trunk_extract.py --
+scripts/pid_trunk_extract.py	5ebfe58b04c8b3e6	move), the policy's entropy, its top probability, the Chebys
+scripts/pid_trunk_extract.py	622fad1007545b28	"""trunk_extract.replay for the TARGET side's plies only: th
+scripts/pid_trunk_extract.py	66fae98c1691994c	Also returns the number of played moves my legality mask cal
+scripts/pid_trunk_extract.py	6b9cb56e40b087ba	Every game is replayed exactly as AI_CUP_2026-1's scripts/tr
+scripts/pid_trunk_extract.py	82b7f4e923629458	"aicup_pid.symmetry.game_sym(key, sgf, seed) before the repl
+scripts/pid_trunk_extract.py	a1228a3255f1236a	experiments/nano4/m118_fullrows_extract.py, checked against 
+scripts/pid_trunk_extract.py	a4c1d008b92eeb7d	other side's positions are never computed (they are most of 
+scripts/pid_trunk_extract.py	c7d7137bbf924298	"""[G, 4C]: per game mean / std of the unprojected pooled ve
+scripts/pid_trunk_extract.py	dc49b7fea27624aa	"""{key: (sgf, colour)} of the 11-08 v2 release's ADDED pool
+scripts/pid_trunk_extract.py	e55e02ebe72e4ee7	played-point vector), computed as trunk_extract.vectors comp
+scripts/pid_v2_embed.py	49e25b2c960a5553	"""Player embedding for the v2 pools (METHOD_NOTES 2.29): th
+scripts/pid_v2_embed.py	d7fe72d4f4d74635	Writes emb2_p12.pt (trained on folds 3, 4: for simulated poo
+scripts/pid_v2_embed.py	eda37e22bb786bae	session's per-game-side trunk rows (aicup_pid.v2.load_side_r
+scripts/pid_v2_offsim_par.py	1ad5756100e154f8	the fusion document's components, embedding model and weight
+scripts/pid_v2_offsim_par.py	239c55230f03bffb	f"{boot_result['ci95'][1]:+.4f}]  by n {({k: round(v_, 4) fo
+scripts/pid_v2_offsim_par.py	2765bef56b1bd1af	"""The whole added-pool pipeline scored on OFFICIAL players:
+scripts/pid_v2_offsim_par.py	34a9096586389340	The sequence networks are fine-tuned on the reference games 
+scripts/pid_v2_offsim_par.py	3cb2d9f75f61552a	f"weights fitted on all its candidates {({c: round(w, 2) for
+scripts/pid_v2_offsim_par.py	7dc874e2dff54cac	Reported per pool and for both: the score by question size a
+scripts/pid_v2_offsim_par.py	8f2df64f50b0cb6c	fusion weights on the pool's own candidates: weights fitted 
+scripts/pid_v2_offsim_par.py	96ea8995cf6a0101	(METHOD_NOTES 2.41). The organisers give the owner of every 
+scripts/pid_v2_offsim_par.py	998bd5d65e88eb09	f"[{boot_result['ci95'][0]:+.4f}, {boot_result['ci95'][1]:+.
+scripts/pid_v2_offsim_par.py	9e9d648ba23c27f0	computes its eight splits one after the other in one process
+scripts/pid_v2_offsim_par.py	a9664a924721efa8	used for calibration, Q&A Q10). Per pool and split seed, aic
+scripts/pid_v2_offsim_par.py	d8747513f66593a5	games are as unseen as official question games. Everything e
+scripts/pid_v2_offsim_par.py	f1409f6342ec9ce8	This file is experiments/pid_v2_offsim.py with the splits (p
+scripts/pid_v2_offsim_par.py	f839a8b927acb6ae	--from-dumps --dump DIR  reads the splits of --seeds from DI
+scripts/pid_v2_ply_extract.py	45e9e48773352cfd	"""{key: (sgf, colour)} of the ORIGINAL pools' QUESTION game
+scripts/pid_v2_ply_extract.py	7f41910e665fa495	of every candidate in file order; keys c:<row in its file>:<
+scripts/pid_v2_ply_extract.py	d6a89a27a7ce46f2	"""{key: (sgf, 'B')} of the ORIGINAL pools' candidate games 
+scripts/pid_v2_ply_extract.py	e95fa9edce846225	64 + played-point 64), POS (tensor position, 361 pass, 362 p
+scripts/pid_v2_ply_extract.py	eb80e1b9db431619	(AI_CUP_2026-1 scripts/m_series/m88_seqid.py read_part): per
+scripts/pid_v2_ply_extract.py	fb86a7e841045ad1	Same replay, network and projections as scripts/pid_trunk_ex
+scripts/pid_v2_seq_finetune.py	12383bf8e8bd4f93	512x10 networks with the second window, whose 2,048-game epi
+scripts/pid_v2_seq_finetune.py	261bdb11ee918a2a	Each output holds the vectors of every game of the pool (can
+scripts/pid_v2_seq_finetune.py	334fcb623ad51579	the model's own objective: every game is a query against the
+scripts/pid_v2_seq_finetune.py	46de0b336007dec2	"trained with --sym-aug; the same symmetry for every game of
+scripts/pid_v2_seq_finetune.py	4e9a36850f697c11	Why: the network identifies players it was trained on far be
+scripts/pid_v2_seq_finetune.py	5b731e5fac12ec8c	"(pub for pub2, priv for priv2; never the other side) fill h
+scripts/pid_v2_seq_finetune.py	7a3fb863121a49f5	--mode official ... --holdout h [--holdout-seed s]   the lab
+scripts/pid_v2_seq_finetune.py	7c780f98464815d2	--mode sim --fold v --seed s        the simulated pool of pi
+scripts/pid_v2_seq_finetune.py	923130765a7ad016	"""[8, 363]: where a point goes under each board symmetry (3
+scripts/pid_v2_seq_finetune.py	a4242d3bf502a2b7	"""pool_arrays: arrays of every pool game; owner [n] candida
+scripts/pid_v2_seq_finetune.py	b289ba7a26812c07	(AI_CUP_2026-1 scripts/m_series/m88_seqid.py) on ONE pool's 
+scripts/pid_v2_seq_finetune.py	d47f7b7d3d808202	(aicup_pid.v2.candidate_holdout) are kept out of the fine-tu
+scripts/pid_v2_seq_finetune.py	d71ffbeda633839a	--mode official --pool pub2|priv2 --net v   an added officia
+scripts/pid_win.py	0785fff8e78c09ef	"""Adds the window encoder to a built m88_seqid.SeqID (in pl
+scripts/pid_win.py	0df2f37736746d1f	The network of m88_seqid reads, per ply, two projected trunk
+scripts/pid_win.py	235e7b587cb9c824	extraction and no file is needed, and the trainer's board sy
+scripts/pid_win.py	4820318193594e49	until something is played there again) - built on the GPU fr
+scripts/pid_win.py	baf0caa77e6760b4	wrap(net, cfg) turns a built m88_seqid network into this var
+scripts/pid_win.py	d76f1fc965ca624c	"""pos [n_games, n_plies] points (y * 19 + x; 361 pass, 362 
+scripts/pid_win.py	f740b77c4de63f66	"""The window builder against a plain replay (no captures) o
+scripts/pid_win2.py	08e0a5771af0ffde	pcells, pages (the same around the previous ply's point, sta
+scripts/pid_win2.py	7e6c166502881b16	"""windows2 against a plain replay (no captures) on random g
+scripts/pid_win2.py	802d43ca90b04260	loaders (fine-tune, embedding) need no change.  Every new pa
+scripts/pid_win2.py	85e22514b2309231	pid_win.py shows the network, per ply, the size x size neigh
+scripts/pid_win2.py	bd9dd81e5e973df8	cfg: {"size": odd, "ch": channels, "age": 0|1, "prev": 0|1}.
+scripts/pid_win2.py	c155c429f954aa06	age    every stone in the window also carries HOW LONG AGO i
+scripts/pid_win2.py	ff76d24df2b094c1	stone, other stone, off the board, the previous ply's stone,
+scripts/pid_win3.py	0dd233410fb9e3ac	cfg: {"size": odd, "ch": channels, "prev": 0|1, "own2": 0|1,
+scripts/pid_win3.py	17755d333a133012	second window around the PREVIOUS ply's point (the opponent'
+scripts/pid_win3.py	b1d1cb0b3019ef9f	pid_win.py: the size x size neighbourhood of the played poin
+scripts/pid_win3.py	b72e4712c0739425	"""In THIS process only: pid_win.wrap() sends a cfg with "ow
+scripts/predict_pid.py	0abba5a17f25f110	"""predict_pool 的最後一段：依配對規則（整池或分 orig／added 區塊）決定是否做一對一配對並取前
+scripts/predict_pid.py	49d9cbf7e525e237	weights of --fusion (scripts/pid_cv.py --fusion-out, or pid_
+scripts/predict_pid.py	5e73f16a500997e1	python -I scripts/predict_pid.py --candidates tests/player_i
+scripts/predict_pid.py	74015a4bcf20ecf0	"distinct among the more confident half with no more questio
+scripts/predict_pid.py	826f4e3dd6b2a1ef	f"(distinct Top-1 {r['assign']['top1_collisions']['distinct_
+scripts/predict_pid.py	9182fdcb0df02687	assignment rule and the assignment run separately on the que
+scripts/predict_pid.py	a44bb0f838395ebd	best five distinct candidates are written; --assign on|auto 
+scripts/predict_pid.py	d10a54ec42e47bb5	"""[(question_id, top5 ids)], report dict for one pool. orig
+scripts/predict_pid_v2.py	499415cf7f20dadc	"share this probability of owning a 1-game question (indepen
+scripts/predict_pid_v2.py	59aa31867109475c	f"confident-half distinct {col['confident_distinct']:.3f}; a
+scripts/predict_pid_v2.py	5e967408bf30aaea	"to its assigned candidate, and the 1-game questions are re-
+scripts/predict_pid_v2.py	6a6d905a1404f76c	"temperature (aicup_pid.assign.assign_sinkhorn; METHOD_NOTES
+scripts/predict_pid_v2.py	77759a97b7358724	either colour) are scored here with aicup_pid.v2.components 
+scripts/predict_pid_v2.py	993479358207c86a	The original pools (pub_ / priv_, byte-identical to the 10-3
+scripts/predict_pid_v2.py	a16862afbd10ca2f	applies the one-to-one assignment only when aicup_pid.checks
+scripts/predict_pid_v2.py	d1b5e3397cd8f4ac	predict_pid.py's output on those files). The added pools (pu
+scripts/predict_pid_v2.py	f8edcc8bc9287cb5	f"{pri['one_game_top1_in_them_before']} -> {pri['one_game_to
+src/aicup_pid/assign.py	366be5ae650d7009	log-softmax normaliser does not change it), and keeps the re
+src/aicup_pid/assign.py	4b1475b64032f617	(assignment over `copies` penalised copies of every column).
+src/aicup_pid/assign.py	66c6cad5897383ef	pools): a collision survives only when both questions prefer
+src/aicup_pid/assign.py	718ac5078fd1c0aa	that holds, the Top-1 picks should form a permutation: assig
+src/aicup_pid/assign.py	95bcf2480201efba	whole order, not only the Top-1. With lam, the Top-1 is the 
+src/aicup_pid/assign.py	a3f92d54d5ba7b13	"""Top-k of the scores minus tau x the Sinkhorn price of eac
+src/aicup_pid/assign.py	a95e9721c9d23023	`copies`; a large lam is assign_topk. For pools where most p
+src/aicup_pid/assign.py	c716bbf42efb47f8	over the same candidates). blocks [Q] labels; apply {label: 
+src/aicup_pid/assign.py	fef5d75737cb0ee5	"""Top-k with a penalty for sharing a candidate: the j-th qu
+src/aicup_pid/b3.py	cace4bd88a6f8fe6	score_b3: candidate vector = mean of its chunks' zq; every d
+src/aicup_pid/b3.py	e92c3bbac700b789	Players in sorted id order, games in game_id order (as the r
+src/aicup_pid/checks.py	44635dcc05d04949	"""SGF property identifiers (games containing each), game_id
+src/aicup_pid/checks.py	49d87c1310e4d963	n_candidates (1 - (1 - 1/n_candidates)^n_questions); one_to_
+src/aicup_pid/checks.py	77667040d4c301f2	"""How many distinct candidates the questions' Top-1 picks n
+src/aicup_pid/checks.py	8237570a5a92e067	"""Share of distinct Top-1 candidates among the `frac` most 
+src/aicup_pid/checks.py	c43177df56f60da7	candidate -> about 1 whatever the difficulty (confident pick
+src/aicup_pid/checks.py	fcb00d0ad2c5e05f	"""Canonical coordinates of Black's first n_black_moves move
+src/aicup_pid/components.py	5485893b0f7fd070	"""Build the per-candidate score matrices of a pool for the 
+src/aicup_pid/components.py	9f637b8cc6e00ac9	"""RefModel on the reference players' parsed games (cfg keys
+src/aicup_pid/components.py	b07ba98e57b69d55	"""The opening back-off model on raw coordinates (no symmetr
+src/aicup_pid/components.py	be4f6bfdde8d263b	"""[Q, C] cosine between the questions' and the candidates' 
+src/aicup_pid/components.py	c4ffdaccf6e23430	"""(OpeningModel, StyleModel, parsed moves, feature rows) fi
+src/aicup_pid/components.py	f15a8c70f3357a21	"""(OpeningModel, StyleModel) fitted on already parsed games
+src/aicup_pid/dedup.py	2e238e40015c82c8	its 8 symmetric images hash alike), encodes every move as 3 
+src/aicup_pid/dedup.py	affb028e1b5b3ce5	"""Hash every game of train_<rank>.csv (LEVELS order, files 
+src/aicup_pid/embed.py	a0850c787573dee0	"""A copy of `model` fine-tuned on one pool's own candidates
+src/aicup_pid/embed.py	f4162035b39d8477	"""fit({player: [G, 256] rows}, aug={player: [G, 256] rows a
+src/aicup_pid/local.py	74ab5eacec71a03e	LocalModel: p_c(tok) = (n_c(tok) + alpha p_bg(tok)) / (n_c +
+src/aicup_pid/opening.py	6f89cdecdbe7cebc	"""(canonical coordinates of the whole game, symmetry index)
+src/aicup_pid/opening.py	ade95c094147ba39	"""[(full context, Black-only context, move)] for Black's mo
+src/aicup_pid/oppside.py	1919890b061cd4a9	questions [[(key, colour)]], sides = [[{key: vector} per net
+src/aicup_pid/oppside.py	241bf25b27832f94	"""Tail evidence from single reference games (METHOD_NOTES 2
+src/aicup_pid/oppside.py	29e86d469bf2ec56	"""[Q, C]: sum over a question's games of the part of z abov
+src/aicup_pid/oppside.py	4510382455775f37	the OPPONENT (experiments/pid_v2_opp_embed.py). A player mee
+src/aicup_pid/oppside.py	65dee30805c42f17	be the opponent in one of the owner's reference games. On th
+src/aicup_pid/oppside.py	aba745fc1a3a917f	the nearest opponent vector belongs to the same candidate in
+src/aicup_pid/oppside.py	da9bdf3bc34e6a44	A sequence network returns a vector for the side flagged as 
+src/aicup_pid/oppside.py	e7510cdf22d4e8aa	"""(z [G, C], {question game key: row}): per question game a
+src/aicup_pid/pools.py	1281cc031465419d	(docs/TASK.md). make_pool simulates pools from the training 
+src/aicup_pid/pools.py	39a8bccdc180ea9d	"""A player's game keys in the split order: 'shuffle' (seede
+src/aicup_pid/pools.py	434e25b364f70f03	info). Up to n_players eligible players (RandomState(seed));
+src/aicup_pid/pools.py	501ba1fcdaac344a	remain, disjoint. order 'file' takes the player's first cand
+src/aicup_pid/pools.py	6ba59744061723f3	"""Players of `folds` with >= min_black Black games in `game
+src/aicup_pid/pools.py	89cc1a5b26f8fce1	"""The official candidates CSV as (player_id, game_id, sgf, 
+src/aicup_pid/pools.py	a01fa8422e7832ca	({prefix: set of ids}): header, every id once in order, no p
+src/aicup_pid/pools.py	b8c11e76d481f2f8	"""The official test CSV: [{question_id, declared_games, gam
+src/aicup_pid/pools.py	be6e5963ed65b7ed	"""A simulated pool: (candidates: player_id, rank, game_key;
+src/aicup_pid/probe.py	8d7ad8477e8da376	minus the tested half's. A decoded position >= 2 is fixed by
+src/aicup_pid/provenance.py	6595d6e0bd7a7b73	"""environment(device) with pid_git_head (short commit of AI
+src/aicup_pid/provenance.py	b6993acdd879c3c7	"""What every result file of this repository records: aicup.
+src/aicup_pid/ref.py	551fe942e86422a8	tokens, aicup_pid.local, and orientation tokens, aicup_pid.o
+src/aicup_pid/ref.py	bcc19a1d434ce371	"""{player_id: [game_key, ...]} for the players of `folds` w
+src/aicup_pid/stats.py	0d5c3b298df0386c	"""{diff, ci95, n_players, n_questions} of mean(s_a - s_b): 
+src/aicup_pid/style.py	5ffcd391780c9592	"""Raw style statistics of a game's Black moves and a Gaussi
+src/aicup_pid/style.py	b432c539743ff84c	"""fit({player_id: [n_games, d] feature rows}); log_scores([
+src/aicup_pid/style.py	b8cafb9b7debe618	score of a query (mean of its games' features) under candida
+src/aicup_pid/symmetry.py	f1c53a75de98f651	script (CV pools, trunk extraction), and uniform over the 8 
+src/aicup_pid/tokmatch.py	09b2ff4f1c2580f2	vote<k>       every token votes for the owners of its k near
+src/aicup_pid/tokmatch.py	9b1e61abc8624f49	"""{name: [Q, C]} for one pool. arrays: {key, GL, MOV, LEN, 
+src/aicup_pid/tokmatch.py	fd448ef8b8113db0	training). A question game is scored against a candidate by 
+src/aicup_pid/transduct.py	16136b88d07f5513	Returns (Top-k indices [Q, k], final fused scores [Q, C], in
+src/aicup_pid/trunkstyle.py	39de01fbbac847a1	mean row) on those rows instead of the 32 hand-made statisti
+src/aicup_pid/trunkstyle.py	d188cef39bd8fc8d	board-pooled and played-point vectors (each projected to 64 
+src/aicup_pid/v2.py	109070e7aa93905c	"""{name: [Q, C]}. cands {player: [(key, colour)]}, question
+src/aicup_pid/v2.py	3ea5c475ea93c9dc	rows_full {key: row of the UNPROJECTED trunk statistics (scr
+src/aicup_pid/v2.py	4ec9ea1b7104687d	"""The 11-08 v2 release's added pools (METHOD_NOTES 2.29): 6
+src/aicup_pid/v2.py	569e8a674987898a	learnt embedding use all of a player's games together. Every
+src/aicup_pid/v2.py	71bbc9d298b136ec	2.41). Per candidate (sorted ids, games in file order) n_hol
+src/aicup_pid/v2.py	87a0bd583f7f66fa	candidates: W = covariance of the candidates' game vectors a
+src/aicup_pid/v2.py	892148bf615a4e0f	"""A simulated pool cut from an ORIGINAL pool's candidates (
+src/aicup_pid/v2.py	92147ef4d1017e51	player. Opening lines and raw-coordinate habits differ betwe
+src/aicup_pid/v2.py	9be6e36cb9c0fc22	"""(cands {player: [(key, colour)]}, questions [[(key, colou
+src/aicup_pid/v2.py	a5159fb6a3cfd03a	of that game's view; a candidate without a game in a view sc
+src/aicup_pid/v2.py	acfa2ec3452fd521	(plies t < 60, 60-150, >= 150; 128 dims each). Sources: the 
+src/aicup_pid/v2.py	b5d13da78514592d	in `keys` (those with per-ply vectors), a random order by `s
+src/aicup_pid/v2.py	be8c955a652b22a3	(the player's Black games / White games) and a question's sc
+src/aicup_pid/v2.py	c09129affc9c80fc	seq {key: [128] unit vector of the player's side from the se
+src/aicup_pid/v2.py	ca39354e168adb5d	"""components 的前段：把棋局轉成目標玩家視角並整理候選人與題目的棋局，依 which 計算開局、方向、局部
+src/aicup_pid/v2.py	d00beaebafd2d8c0	network has seen, 10-game candidate sets, questions of 1 / 2
+src/aicup_pid/v2.py	d1a278372db93826	"""{training game key: [256] row of the game owner's side, e
+src/aicup_pid/v2.py	e0d880387fcddf61	the pooled vector, then of the played-point vector). The ran
+src/aicup_pid/v2.py	e6a7ffd0f7c841e9	draw in scripts/pid_v2_seq_finetune.py --holdout (those game
+src/aicup_pid/v2.py	e7b015afd22fc5e7	"""{player: [n_holdout held-out (key, colour)]}: the labelle
+src/aicup_pid/v2.py	ecd3be304f14ae7b	Black games both sessions have, the rows agree to 0.002 afte
+src/aicup_pid/v2.py	f3537dc269b65f69	"""[Q, C] cosine of prototypes and question vectors after wi
+src/aicup_pid/v2.py	fea360e2b109bdec	"""{training game key: [640]} = the 256-dim row of the owner
