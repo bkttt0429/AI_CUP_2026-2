@@ -1,6 +1,6 @@
 # 玩家辨識（競賽一）結案數字總表
 
-整理日期：2026-11-21。所有數字的出處是 tag `report-20261128c` 的 [docs/records/METHOD_NOTES.md](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/records/METHOD_NOTES.md)（括號裡的 § 是章節）。分數都是官方的計分方式：正解排第 r 名得 e^-(r-1)，前五名以外 0 分。
+整理日期：2026-11-21。所有數字的出處是當時的 METHOD_NOTES.md（不在本儲存庫內）（括號裡的 § 是章節）。分數都是官方的計分方式：正解排第 r 名得 e^-(r-1)，前五名以外 0 分。
 
 ## 1. 定案
 
