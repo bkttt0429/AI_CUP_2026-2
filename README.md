@@ -45,6 +45,8 @@ AI_CUP_2026-2/
 
 比賽期間的紀錄已自 `main` 移除，不在本儲存庫內。
 
+官方報告引用的 `METHOD_NOTES.md` 是同一批紀錄，未隨本儲存庫散布；報告提到的 `scripts/pid_seq_train.py` 實際位於 `experiments/pid_seq_train.py`，最終變體為 `scripts/pid_seq_train_w*.py`。兩者需要時請向隊長索取。
+
 ## 2. 環境
 
 本儲存庫不帶自己的環境，與競賽二的儲存庫 [AI_CUP_2026-1](https://github.com/bkttt0429/AI_CUP_2026-1) 共用：SGF 解析、KataGo 特徵抽取、序列網路的定義（`scripts/m_series/m88_seqid.py`）都在該儲存庫。兩個儲存庫須並排放置。
