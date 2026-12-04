@@ -3,7 +3,7 @@
 AI CUP 2026 秋季賽「圍棋棋力與風格預測競賽—競賽一：從圍棋棋譜集辨識玩家」，TEAM_11820 的程式與紀錄。
 
 - 任務：每題給同一位未知玩家的數局棋譜，自對應候選庫中辨識該玩家，輸出信心最高的前 5 名。
-- `main` 即最終提交所用的程式（原分支 `nano4/pid-b3-assign`；2026-11-27 起儲存庫整併為單一分支，紀錄見 tag `report-20261128c` 的 [docs/BRANCHES.md](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/BRANCHES.md)）。
+- `main` 即最終提交所用的程式（原分支 `nano4/pid-b3-assign`；2026-11-27 起儲存庫整併為單一分支，當時的分支紀錄不在本儲存庫內）。
 - 專案規則（AI 工具與成員都要遵守）見 [AGENTS.md](AGENTS.md)。
 
 <!-- final-status:begin -->
@@ -32,10 +32,10 @@ AI_CUP_2026-2/
 ├── tests/             pytest 測試
 ├── tools/             規則檢查：run_checks.sh、check_code_rules.py、doc_rules.py
 ├── docs/              現行文件（結案數字、成績來源 final_status.json）
-└── experiments/       封存的實驗程式與啟動腳本（以 tag pre-restructure-20261127 的目錄結構執行）
+└── experiments/       封存的實驗程式與啟動腳本（依 2026-11-27 整理前的目錄結構執行）
 ```
 
-執行期資料夾不進版控：`data/`、`upload/`。2026-11-27 整理前的結構保存在 tag `pre-restructure-20261127`。
+執行期資料夾不進版控：`data/`、`upload/`。2026-11-27 整理前的結構不在本儲存庫內。
 
 ### 1.2 文件
 
@@ -43,7 +43,7 @@ AI_CUP_2026-2/
 | --- | --- |
 | [docs/PID_FINAL_NUMBERS.md](docs/PID_FINAL_NUMBERS.md) | 結案數字總表：最終流程、136 個網路的組成、各步驟的增益、未採用的項目、重現指令 |
 
-比賽期間的紀錄已自 `main` 移除，保存在 tag `report-20261128c`：任務、資料與評分規則（[docs/TASK.md](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/TASK.md)），以及 [docs/records/](https://github.com/bkttt0429/AI_CUP_2026-2/tree/report-20261128c/docs/records) 的方法紀錄（[METHOD_NOTES.md](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/records/METHOD_NOTES.md)，每一項實驗於取得結果前登記的規則與其結果，節號 2.x）、問題分析與驗證協議（開案時的 `ARCHITECTURE.md`）、叢集上的操作步驟與早期流程的完整指令（`NANO4.md`）、計畫與備忘。本儲存庫的文件與程式註解提到的 `docs/TASK.md`、`docs/records/` 與 METHOD_NOTES 的節號，都指該 tag 裡的檔案。這些紀錄內文的程式路徑是 2026-11-27 整理前的位置（例如 `scripts/pid_v2_sim2.py` 現在是 `experiments/pid_v2_sim2.py`）；新舊路徑對照見同一 tag 的 [docs/layout_migration.tsv](https://github.com/bkttt0429/AI_CUP_2026-2/blob/report-20261128c/docs/layout_migration.tsv)，AI_CUP_2026-1 的路徑對照見該儲存庫同名 tag 的 `docs/layout_migration.tsv`。
+比賽期間的紀錄已自 `main` 移除，不在本儲存庫內。
 
 ## 2. 環境
 
@@ -122,7 +122,7 @@ bash scripts/nano4/setup.sh          # 建立 .venv：Python 3.12、PyTorch 2.14
 | 步驟 | 程式 | 說明 |
 | --- | --- | --- |
 | 官方候選人切出的擬題池 | `scripts/pid_v2_offsim_par.py`（擬合最終融合權重 w11c 時使用；逐題的單機版 `pid_v2_offsim.py` 已封存於 `experiments/`） | 每位候選人保留 3 局為題目、7 局為參考；輸出各題數的分數與成對比較的信賴區間 |
-| 訓練玩家的模擬題池 | `experiments/pid_v2_sim*.py`（封存；`scripts/pid_v2_seq_finetune.py --mode sim` 匯入的 `pid_v2_sim2.py` 與精確視窗 `pid_winx.py` 也在 `experiments/`，要用時兩個儲存庫都切到 tag `pre-restructure-20261127`） | 與新增池同形的模擬題池；早期用於擬合融合權重 |
+| 訓練玩家的模擬題池 | `experiments/pid_v2_sim*.py`（封存；`scripts/pid_v2_seq_finetune.py --mode sim` 匯入的 `pid_v2_sim2.py` 與精確視窗 `pid_winx.py` 也在 `experiments/`，要用時需還原到 2026-11-27 整理前的目錄結構） | 與新增池同形的模擬題池；早期用於擬合融合權重 |
 | 檔案差異 | `scripts/pid_diff_files.py` | 比較兩個提交檔逐題的差異 |
 
 ## 5. 重現
