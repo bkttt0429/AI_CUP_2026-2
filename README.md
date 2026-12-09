@@ -170,12 +170,3 @@ python -I -m pytest -q ../AI_CUP_2026-2/tests
 - 生成式 AI：程式撰寫、實驗執行與紀錄整理使用 Anthropic Claude（Claude Code），部分實驗使用 OpenAI Codex；採用與上傳的決定由隊員做成。
 
 競賽資料僅供本競賽使用，不得用於識別真實使用者。
-
-## 9. 2026-12-05 移除紀錄
-
-比賽結束後整理 `main`，移除 33 個檔案：
-
-- **排行榜探測與解碼**：`src/aicup_pid/probe.py`、`experiments/pid_probe.py`、`pid_probe_layers.py`、`experiments/nano4/pid_probe_micro.py`、`pid_probe_verify.py`、`pid_fix_final.py`，以及 `tests/test_probe.py`。此路線**未進入最終提交檔**（見 `scripts/pid_embed_cv.py` 的說明：probed Public answers are NOT used）。
-- **測試資料衍生物**：`results/archive/probe/`（候選名單與上傳帳本）、`results/submission_*/submission_player.report.json`、`results/archive/checks/official_*.json`、`results/archive/final/v2_orig_*`、`results/archive/b1/public_b*.json`。
-
-方法與成績的紀錄不受影響；比賽期間的完整紀錄（tag 快照）已於同日移除，舊版仍留在 git 歷史中。
